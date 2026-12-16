@@ -42,15 +42,50 @@ Chi tiết: [Giải thích luồng xử lý](docs/giai-thich-luong-xu-ly.md)
 
 Danh sách đầy đủ: [Bản chức năng hệ thống](docs/ban-chuc-nang.docx)
 
+## Tài liệu phân tích & thiết kế
+
+- [Giải thích luồng xử lý](docs/giai-thich-luong-xu-ly.md)
+- [Bản chức năng hệ thống](docs/ban-chuc-nang.docx)
+- [Thiết kế CSDL & Quy tắc nghiệp vụ đã chốt](docs/csdl-va-thiet-ke.md)
+- [Đặc tả API & Kiến trúc hệ thống](docs/api-spec.md)
+- [Sơ đồ màn hình & Danh sách đường dẫn 5 vai trò](docs/so-do-man-hinh-va-duong-dan.md)
+
 ## Cấu trúc thư mục
 
 ```
 CityEye/
 ├── README.md
+├── package.json
 ├── assets/        logo
-└── docs/          bản chức năng, sơ đồ, giải thích luồng xử lý
+├── docs/          bản chức năng, sơ đồ, giải thích luồng xử lý, CSDL, API spec
+├── backend/       API Express + TypeScript + SQLite (node:sqlite) + Vitest
+└── frontend/      Ứng dụng Web React + TypeScript + Vite
 ```
+
+## Hướng dẫn chạy & kiểm thử
+
+Yêu cầu: Node.js >= 24 (tích hợp sẵn `node:sqlite`).
+
+1. Cài đặt phụ thuộc (nếu chưa cài):
+   - Backend: `cd backend && npm install`
+   - Frontend: `cd frontend && npm install`
+2. Chạy kiểm thử tích hợp Backend:
+   - `cd backend && npm test`
+3. Build Frontend + Backend để chạy hợp nhất trên cổng `4000`:
+   - `cd frontend && npm run build`
+   - `cd backend && npm run build && npm start`
+   - Truy cập `http://localhost:4000`
+4. Hoặc chạy chế độ phát triển (dev):
+   - Terminal 1: `cd backend && npm run dev`
+   - Terminal 2: `cd frontend && npm run dev` (mở `http://localhost:5173`)
+
+### Tài khoản demo (mật khẩu chung: `Password123!`)
+- Người dân: `nguoidan1`, `nguoidan2`
+- Tổ trưởng khu phố: `totruong1`, `totruong2`
+- Cán bộ xử lý: `canbo_giaothong`, `canbo_diennuoc`, `canbo_vesinh`
+- Giám sát viên: `giamsat1`
+- Admin cấp cao: `admin`
 
 ## Trạng thái
 
-Đang trong giai đoạn phân tích và thiết kế (nghiệp vụ, CSDL, quy tắc).
+Đã hoàn thiện thiết kế CSDL, đặc tả API, chốt quy tắc nghiệp vụ, mã nguồn Backend + Frontend và kiểm thử tích hợp.

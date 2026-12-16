@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" font-family="DejaVu Sans, Arial, sans-serif">
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset="1" stop-color="#0369a1"/></linearGradient></defs>
+<rect width="1200" height="500" fill="#fff"/>
+<g transform="translate(60,30)">
+<path d="M200,420 C140,340 70,280 70,190 A130,130 0 1 1 330,190 C330,280 260,340 200,420 Z" fill="url(#g)"/>
+<path d="M105,190 Q200,105 295,190 Q200,275 105,190 Z" fill="#fff"/>
+<circle cx="200" cy="190" r="42" fill="#0369a1"/>
+<circle cx="200" cy="190" r="18" fill="#0f172a"/>
+<circle cx="212" cy="178" r="7" fill="#fff"/>
+</g>
+<text x="440" y="250" font-size="120" font-weight="bold" fill="#0f172a">City<tspan fill="#0d9488">Eye</tspan></text>
+<text x="446" y="310" font-size="30" fill="#475569" letter-spacing="1">Phản ánh hiện trường đô thị</text>
+<rect x="446" y="335" width="120" height="6" rx="3" fill="#14b8a6"/>
+</svg>
