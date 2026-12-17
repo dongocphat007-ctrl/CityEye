@@ -883,3 +883,248 @@ export function getMockHistoriesForReport(report: Report): ReportHistory[] {
   }
   return list;
 }
+
+export function mockHaversineMeters(
+  lat1: number,
+  lng1: number,
+  lat2: number,
+  lng2: number,
+): number {
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return Number((2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
+}
+
+export function applyMockReportAction(params: {
+  reports: Report[];
+  historiesMap: Record<number, ReportHistory[]>;
+  reportId: number;
+  user: User;
+  categories: Category[];
+  endpoint: string;
+  body: Record<string, unknown>;
+}): { reports: Report[]; historiesMap: Record<number, ReportHistory[]> } {
+  const { reports, historiesMap, reportId, user, categories, endpoint, body } = params;
+  const target = reports.find((r) => r.id === reportId);
+  if (!target) {
+    throw new Error('Không tìm thấy phản ánh.');
+  }
+
+  const now = new Date().toISOString();
+  const baseHist = historiesMap[reportId] ?? getMockHistoriesForReport(target);
+  const nextHist = [...baseHist];
+  const pushHist = (
+    action: string,
+    fromStatus: Report['status'] | null,
+    toStatus: Report['status'],
+    note: string | null,
+  ) => {
+    nextHist.push({
+      id: nextHist.length + 1,
+      actorId: user.id,
+      actorName: user.full_name,
+      actorRole: user.role,
+      action,
+      fromStatus,
+      toStatus,
+      note,
+      createdAt: now,
+    });
+  };
+
+  let updated: Report = { ...target, updatedAt: now };
+  let extraTargetUpdate: Report | null = null;
+
+  if (endpoint.endsWith('/me-too')) {
+    if (target.hasVotedMeToo) throw new Error('Bạn đã xác nhận phản ánh này rồi.');
+    updated.meTooCount += 1;
+    updated.hasVotedMeToo = true;
+  } else if (endpoint.endsWith('/supplement')) {
+    const desc = String(body.description ?? '').trim();
+    if (desc.length < 5) throw new Error('Vui lòng nhập nội dung bổ sung (>=5 ký tự).');
+    const extraImgs = Array.isArray(body.additionalImages) ? body.additionalImages.map(String) : [];
+    updated.description = `${target.description}\n\n[Bổ sung]: ${desc}`;
+    updated.beforeImages = [...target.beforeImages, ...extraImgs].slice(0, 8);
+    updated.needsSupplement = false;
+    pushHist('SUPPLEMENT_SUBMIT', target.status, target.status, desc);
+  } else if (endpoint.endsWith('/leader-action')) {
+    const action = String(body.action ?? '');
+    if (action === 'KEEP_FLAGGED') {
+      updated.aiFlagged = false;
+      pushHist('AI_KEEP', target.status, target.status, 'Tổ trưởng duyệt giữ lại xử lý.');
+    } else if (action === 'REQUEST_SUPPLEMENT') {
+      const note = String(body.note ?? '').trim();
+      if (!note) throw new Error('Bắt buộc ghi chú thông tin cần bổ sung.');
+      updated.needsSupplement = true;
+      pushHist('SUPPLEMENT_REQUEST', target.status, target.status, note);
+    } else if (action === 'VERIFY_ASSIGN') {
+      const offId = Number(body.assignedOfficerId);
+      const officer = MOCK_OFFICERS.find((o) => o.id === offId);
+      if (!officer) throw new Error('Vui lòng chọn cán bộ xử lý hợp lệ.');
+      const nextCat = categories.find((c) => c.id === Number(body.categoryId)) ?? categories[0];
+      const slaDays = nextCat?.sla_days ?? target.slaDays;
+      updated.status = 'DA_TIEP_NHAN';
+      updated.categoryId = nextCat?.id ?? target.categoryId;
+      updated.categoryName = nextCat?.name ?? target.categoryName;
+      updated.categoryColor = nextCat?.color ?? target.categoryColor;
+      updated.isSensitive = nextCat ? nextCat.is_sensitive === 1 : target.isSensitive;
+      updated.assignedOfficerId = officer.id;
+      updated.assignedOfficerName = officer.full_name;
+      updated.acceptedAt = target.acceptedAt ?? now;
+      updated.slaDeadlineAt =
+        target.slaDeadlineAt ?? new Date(Date.now() + slaDays * 86400000).toISOString();
+      updated.needsSupplement = false;
+      updated.aiFlagged = false;
+      pushHist(
+        'VERIFY_ASSIGN',
+        target.status,
+        'DA_TIEP_NHAN',
+        String(body.note ?? '').trim() || `Giao cho ${officer.full_name} (SLA ${slaDays} ngày).`,
+      );
+    } else if (action === 'REJECT') {
+      const reason = String(body.reason ?? '').trim();
+      if (!reason) throw new Error('Bắt buộc nhập lý do từ chối.');
+      updated.status = 'DA_DONG';
+      updated.closeReasonType = body.isSpam ? 'SPAM' : 'REJECTED';
+      updated.closeReason = reason;
+      updated.closedAt = now;
+      pushHist(body.isSpam ? 'DISMISS_SPAM' : 'REJECT', target.status, 'DA_DONG', reason);
+    } else if (action === 'MERGE') {
+      const mergedId = Number(body.mergedIntoId);
+      const reason = String(body.reason ?? '').trim();
+      const baseReport = reports.find((r) => r.id === mergedId);
+      if (!baseReport || !reason) throw new Error('Vui lòng chọn phản ánh gốc và nhập lý do gộp.');
+      updated.status = 'DA_DONG';
+      updated.closeReasonType = 'DUPLICATE';
+      updated.closeReason = `Gộp trùng vào ${baseReport.code}: ${reason}`;
+      updated.mergedIntoId = baseReport.id;
+      updated.closedAt = now;
+      extraTargetUpdate = { ...baseReport, meTooCount: baseReport.meTooCount + 1 };
+      pushHist('MERGE', target.status, 'DA_DONG', updated.closeReason);
+    }
+  } else if (endpoint.endsWith('/officer-action')) {
+    const action = String(body.action ?? '');
+    if (action === 'ACCEPT') {
+      updated.status = 'DANG_XU_LY';
+      pushHist(
+        'OFFICER_ACCEPT',
+        target.status,
+        'DANG_XU_LY',
+        String(body.note ?? '').trim() || 'Cán bộ đã nhận việc.',
+      );
+    } else if (action === 'REJECT') {
+      const reason = String(body.reason ?? '').trim();
+      if (!reason) throw new Error('Bắt buộc ghi lý do từ chối nhận việc.');
+      updated.assignedOfficerId = null;
+      updated.assignedOfficerName = null;
+      pushHist('OFFICER_REJECT', 'DA_TIEP_NHAN', 'DA_TIEP_NHAN', reason);
+    } else if (action === 'UPDATE_PROGRESS') {
+      const note = String(body.note ?? '').trim();
+      if (!note) throw new Error('Vui lòng nhập nội dung cập nhật tiến độ.');
+      pushHist('PROGRESS_UPDATE', target.status, target.status, note);
+    } else if (action === 'COMPLETE') {
+      const afterImgs = Array.isArray(body.afterImages) ? body.afterImages.map(String) : [];
+      if (afterImgs.length === 0) throw new Error('Bắt buộc đính kèm ít nhất 1 ảnh sau xử lý.');
+      const aLat = Number(body.afterLatitude);
+      const aLng = Number(body.afterLongitude);
+      const dist = mockHaversineMeters(target.latitude, target.longitude, aLat, aLng);
+      if (!Number.isFinite(dist) || dist > 200) {
+        throw new Error(
+          `Vị trí ảnh sau xử lý cách hiện trường ban đầu ${dist}m, vượt quá giới hạn 200m.`,
+        );
+      }
+      updated.status = 'HOAN_THANH';
+      updated.afterImages = afterImgs;
+      updated.afterLatitude = aLat;
+      updated.afterLongitude = aLng;
+      updated.gpsDistanceMeters = dist;
+      updated.completedAt = now;
+      updated.isOverdue = false;
+      pushHist(
+        'COMPLETE',
+        'DANG_XU_LY',
+        'HOAN_THANH',
+        String(body.note ?? '').trim() || `Hoàn thành xử lý (GPS cách ${dist}m).`,
+      );
+    }
+  } else if (endpoint.endsWith('/supervisor-action')) {
+    const action = String(body.action ?? '');
+    if (action === 'APPROVE') {
+      updated.supervisorApproved = true;
+      if (updated.rating != null) {
+        updated.status = 'DA_DONG';
+        updated.closeReasonType = 'NORMAL';
+        updated.closeReason = 'Giám sát viên đã kiểm tra đạt chuẩn.';
+        updated.closedAt = now;
+      }
+      pushHist(
+        'SUPERVISOR_APPROVE',
+        'HOAN_THANH',
+        updated.status,
+        String(body.note ?? '').trim() || 'Giám sát viên kiểm tra đạt yêu cầu.',
+      );
+    } else if (action === 'REJECT') {
+      const reason = String(body.reason ?? '').trim();
+      if (!reason) throw new Error('Bắt buộc ghi lý do kiểm tra không đạt.');
+      updated.status = 'DANG_XU_LY';
+      updated.supervisorApproved = false;
+      pushHist('SUPERVISOR_REJECT', 'HOAN_THANH', 'DANG_XU_LY', reason);
+    } else if (action === 'REMIND_SLA') {
+      pushHist('SLA_REMIND', target.status, target.status, 'GSV gửi nhắc nhở quá hạn SLA.');
+    } else if (action === 'REASSIGN') {
+      const offId = Number(body.assignedOfficerId);
+      const officer = MOCK_OFFICERS.find((o) => o.id === offId);
+      if (!officer) throw new Error('Vui lòng chọn cán bộ xử lý hợp lệ.');
+      updated.status = 'DANG_XU_LY';
+      updated.assignedOfficerId = officer.id;
+      updated.assignedOfficerName = officer.full_name;
+      updated.closedAt = null;
+      updated.supervisorApproved = false;
+      pushHist(
+        'SUPERVISOR_REASSIGN',
+        target.status,
+        'DANG_XU_LY',
+        String(body.note ?? '').trim() || `GSV phân công lại cho ${officer.full_name}.`,
+      );
+    }
+  } else if (endpoint.endsWith('/rate')) {
+    const score = Number(body.rating);
+    const comment = String(body.comment ?? '').trim();
+    updated.status = 'DA_DONG';
+    updated.rating = score;
+    updated.ratingComment = comment || null;
+    updated.closeReasonType = 'NORMAL';
+    updated.closeReason = 'Người dân xác nhận và đánh giá kết quả.';
+    updated.closedAt = now;
+    pushHist('CITIZEN_RATE', 'HOAN_THANH', 'DA_DONG', `Đánh giá ${score}/5 sao${comment ? `: ${comment}` : ''}`);
+  } else if (endpoint.endsWith('/reopen')) {
+    const reason = String(body.reason ?? '').trim();
+    if (!reason) throw new Error('Bắt buộc nhập lý do mở lại phản ánh.');
+    if (target.reopenCount >= 2) throw new Error('Phản ánh đã đạt giới hạn mở lại tối đa (2 lần).');
+    updated.status = 'MO_LAI';
+    updated.reopenCount += 1;
+    updated.closedAt = null;
+    updated.supervisorApproved = false;
+    pushHist('REOPEN', 'DA_DONG', 'MO_LAI', reason);
+  }
+
+  const nextReports = reports.map((r) => {
+    if (r.id === updated.id) return updated;
+    if (extraTargetUpdate && r.id === extraTargetUpdate.id) return extraTargetUpdate;
+    return r;
+  });
+
+  return {
+    reports: nextReports,
+    historiesMap: {
+      ...historiesMap,
+      [reportId]: nextHist,
+    },
+  };
+}
+

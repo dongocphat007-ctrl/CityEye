@@ -90,8 +90,12 @@ function loadUserFromToken(db: DatabaseSync, req: Request): AuthUser | null {
   if (!payload) return null;
   const row = db
     .prepare(
-      `SELECT id, username, email, full_name, phone, role, area_id, category_id, is_super_admin, status
-       FROM users WHERE id = ?`,
+      `SELECT u.id, u.username, u.email, u.full_name, u.phone, u.role, u.area_id, u.category_id,
+              u.is_super_admin, u.status, a.name AS area_name, c.name AS category_name
+       FROM users u
+       LEFT JOIN areas a ON a.id = u.area_id
+       LEFT JOIN categories c ON c.id = u.category_id
+       WHERE u.id = ?`,
     )
     .get(payload.sub) as AuthUser | undefined;
   if (!row || row.status !== 'ACTIVE') return null;

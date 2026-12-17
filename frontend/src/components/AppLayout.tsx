@@ -24,6 +24,7 @@ import { roleLabel } from './StatusBadge';
 
 export function AppLayout({
   user,
+  effectiveRole,
   isMockMode,
   currentPath,
   onNavigate,
@@ -37,6 +38,7 @@ export function AppLayout({
   children,
 }: {
   user: User | null;
+  effectiveRole?: Role | null;
   isMockMode: boolean;
   currentPath: string;
   onNavigate: (path: string) => void;
@@ -56,8 +58,9 @@ export function AppLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const menuGroups = getMenuGroupsForRole(user?.role);
-  const mobileItems = getMobilePrimaryItems(user?.role);
+  const resolvedRole = effectiveRole ?? user?.role ?? null;
+  const menuGroups = getMenuGroupsForRole(resolvedRole);
+  const mobileItems = getMobilePrimaryItems(resolvedRole);
 
   // Close mobile drawer when route changes
   useEffect(() => {
@@ -89,6 +92,10 @@ export function AppLayout({
 
   const handleItemClick = (item: RoleMenuItem) => {
     setMobileMenuOpen(false);
+    if (item.path === '/citizen/submit' && currentPath === '/citizen/submit') {
+      onOpenSubmit();
+      return;
+    }
     onNavigate(item.path);
   };
 
@@ -345,8 +352,8 @@ export function AppLayout({
             ))}
           </nav>
 
-          {/* Bộ chuyển đổi nhanh 5 vai trò (Dữ liệu giả) */}
-          {!sidebarCollapsed && (
+          {/* Bộ chuyển đổi nhanh 5 vai trò (chỉ hiện khi chưa đăng nhập token thật) */}
+          {!sidebarCollapsed && (isMockMode || !user) && (
             <div className="sidebar-role-box">
               <div className="sidebar-role-box-title">
                 <Sparkles size={13} />
@@ -376,16 +383,31 @@ export function AppLayout({
         <main className="main-content">
           {isMockMode && (
             <div className="mock-mode-banner">
-              <div>
-                <strong>Chế độ xem trước 5 vai trò (Dữ liệu giả):</strong> đang xem giao diện{' '}
-                <strong>{user ? roleLabel(user.role) : ''}</strong> —{' '}
-                <span style={{ color: 'var(--text-muted)' }}>
-                  {activeProfile?.tagline}
+              <div className="mock-mode-banner-info">
+                <strong>Chế độ 5 vai trò giả:</strong>{' '}
+                <span>{user ? roleLabel(user.role) : ''}</span>
+                <span className="hide-sm" style={{ color: 'var(--text-muted)' }}>
+                  {' '}
+                  — {activeProfile?.tagline}
                 </span>
               </div>
-              <button type="button" className="btn btn-sm" onClick={onLogout}>
-                Về màn hình đăng nhập thật
-              </button>
+              <div className="mock-mode-banner-actions">
+                <div className="mock-inline-roles" aria-label="Chuyển nhanh vai trò">
+                  {MOCK_ROLE_LIST.map((r) => (
+                    <button
+                      key={r.role}
+                      type="button"
+                      className={`mock-inline-role-btn ${user?.role === r.role ? 'active' : ''}`}
+                      onClick={() => onSwitchMockRole(r.role)}
+                    >
+                      {r.shortTitle}
+                    </button>
+                  ))}
+                </div>
+                <button type="button" className="btn btn-sm" onClick={onLogout}>
+                  Đăng nhập thật
+                </button>
+              </div>
             </div>
           )}
 
