@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactElement } from 'react';
 import { FilePlus2 } from 'lucide-react';
 import {
   Navigate,
@@ -12,6 +12,7 @@ import {
   apiRequest,
   getStoredToken,
   getTokenExpirationMs,
+  getTokenRole,
   isTokenExpired,
   setStoredToken,
   UNAUTHORIZED_EVENT,
@@ -32,6 +33,7 @@ import { PublicMapPage } from './pages/PublicMapPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AdminPage } from './pages/AdminPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { ForbiddenPage } from './pages/ForbiddenPage';
 import { AppLayout } from './components/AppLayout';
 import { SubmitReportModal } from './components/SubmitReportModal';
 import { ReportDetailModal } from './components/ReportDetailModal';
@@ -171,6 +173,33 @@ function ReportRouteWrapper({
       onUpdated={onUpdated}
     />
   );
+}
+
+function RequireRole({
+  user,
+  effectiveRole,
+  allowedRoles,
+  children,
+}: {
+  user: User | null;
+  effectiveRole: Role | null;
+  allowedRoles: Role[];
+  children: ReactElement;
+}) {
+  const location = useLocation();
+  if (!user) {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+  if (!effectiveRole || !allowedRoles.includes(effectiveRole)) {
+    return (
+      <Navigate
+        to="/forbidden"
+        replace
+        state={{ from: location.pathname, requiredRoles: allowedRoles }}
+      />
+    );
+  }
+  return children;
 }
 
 export function App() {
@@ -350,16 +379,22 @@ export function App() {
     navigate('/login');
   };
 
+  const effectiveRole: Role | null = useMemo(() => {
+    if (!user) return null;
+    if (isMockMode) return user.role;
+    return getTokenRole(getStoredToken()) ?? user.role;
+  }, [user, isMockMode]);
+
   const menuBadges = useMemo(() => {
-    if (!user) return {};
+    if (!user || !effectiveRole) return {};
     const aiFlagged = allReports.filter((r) => r.aiFlagged && r.status !== 'DA_DONG').length;
     const overdue = allReports.filter((r) => r.isOverdue).length;
     let pendingTasks = 0;
-    if (user.role === 'LEADER') {
+    if (effectiveRole === 'LEADER') {
       pendingTasks = allReports.filter(
         (r) => r.status === 'MOI_GUI' && (!user.area_id || r.areaId === user.area_id),
       ).length;
-    } else if (user.role === 'OFFICER') {
+    } else if (effectiveRole === 'OFFICER') {
       pendingTasks = allReports.filter(
         (r) =>
           r.assignedOfficerId === user.id &&
@@ -367,7 +402,7 @@ export function App() {
       ).length;
     }
     return { aiFlagged, overdue, pendingTasks };
-  }, [allReports, user]);
+  }, [allReports, user, effectiveRole]);
 
   if (!authChecked) {
     return <div style={{ padding: 40, textAlign: 'center' }}>Đang khởi tạo CityEye...</div>;
@@ -377,6 +412,7 @@ export function App() {
     <>
       <AppLayout
         user={user}
+        menuRole={effectiveRole}
         isMockMode={isMockMode}
         currentPath={location.pathname}
         onNavigate={(path) => navigate(path)}
@@ -483,9 +519,9 @@ export function App() {
           <Route
             path="/citizen/reports"
             element={
-              user ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['CITIZEN']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -496,17 +532,15 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to="/login" replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/citizen/submit"
             element={
-              user ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['CITIZEN']}>
                 <CitizenSubmitRoutePage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -518,9 +552,7 @@ export function App() {
                     setShowSubmitModal(true);
                   }}
                 />
-              ) : (
-                <Navigate to="/login" replace />
-              )
+              </RequireRole>
             }
           />
 
@@ -528,9 +560,9 @@ export function App() {
           <Route
             path="/leader/queue"
             element={
-              user && (user.role === 'LEADER' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['LEADER']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -541,17 +573,15 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/leader/flagged"
             element={
-              user && (user.role === 'LEADER' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['LEADER']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -563,25 +593,21 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/leader/analytics"
             element={
-              user && ['LEADER', 'SUPERVISOR', 'ADMIN'].includes(user.role) ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['LEADER']}>
                 <AnalyticsPage
-                  user={user}
+                  user={user!}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
 
@@ -589,9 +615,9 @@ export function App() {
           <Route
             path="/officer/tasks"
             element={
-              user && (user.role === 'OFFICER' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['OFFICER']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -602,17 +628,15 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/officer/history"
             element={
-              user && (user.role === 'OFFICER' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['OFFICER']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -624,9 +648,7 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
 
@@ -634,9 +656,9 @@ export function App() {
           <Route
             path="/supervisor/monitor"
             element={
-              user && (user.role === 'SUPERVISOR' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['SUPERVISOR']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -647,17 +669,15 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/supervisor/sla-overdue"
             element={
-              user && (user.role === 'SUPERVISOR' || user.role === 'ADMIN') ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['SUPERVISOR']}>
                 <DashboardPage
-                  user={user}
+                  user={user!}
                   categories={categories}
                   areas={areas}
                   refreshKey={refreshKey}
@@ -669,25 +689,21 @@ export function App() {
                   onSelectReport={(id) => setSelectedReportId(id)}
                   onOpenSubmit={() => setShowSubmitModal(true)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/supervisor/analytics"
             element={
-              user && ['SUPERVISOR', 'ADMIN'].includes(user.role) ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['SUPERVISOR']}>
                 <AnalyticsPage
-                  user={user}
+                  user={user!}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
 
@@ -695,30 +711,47 @@ export function App() {
           <Route
             path="/admin/analytics"
             element={
-              user?.role === 'ADMIN' ? (
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['ADMIN']}>
                 <AnalyticsPage
-                  user={user}
+                  user={user!}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              </RequireRole>
             }
           />
           <Route
             path="/admin/:tab"
             element={
-              user?.role === 'ADMIN' ? (
-                <AdminRouteWrapper isMockMode={isMockMode} onChanged={triggerRefresh} />
-              ) : (
-                <Navigate to={user ? homePathForRole(user.role) : '/login'} replace />
-              )
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['ADMIN']}>
+                <AdminRouteWrapper
+                  isMockMode={isMockMode}
+                  currentUserId={user?.id}
+                  onChanged={triggerRefresh}
+                />
+              </RequireRole>
             }
           />
-          <Route path="/admin" element={<Navigate to="/admin/users" replace />} />
+          <Route
+            path="/admin"
+            element={
+              <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['ADMIN']}>
+                <Navigate to="/admin/users" replace />
+              </RequireRole>
+            }
+          />
+
+          <Route
+            path="/forbidden"
+            element={
+              <ForbiddenPage
+                currentRole={effectiveRole}
+                homePath={effectiveRole ? homePathForRole(effectiveRole) : '/login'}
+              />
+            }
+          />
 
           {/* Shared Detail & Profile */}
           <Route
@@ -805,9 +838,11 @@ export function App() {
 function AdminRouteWrapper({
   onChanged,
   isMockMode,
+  currentUserId,
 }: {
   onChanged: () => void;
   isMockMode: boolean;
+  currentUserId?: number;
 }) {
   const { tab } = useParams();
   const navigate = useNavigate();
@@ -826,6 +861,7 @@ function AdminRouteWrapper({
     <AdminPage
       initialTab={mappedTab}
       isMockMode={isMockMode}
+      currentUserId={currentUserId}
       onTabChange={(nextTab) =>
         navigate(`/admin/${nextTab === 'logs' ? 'audit-logs' : nextTab}`)
       }

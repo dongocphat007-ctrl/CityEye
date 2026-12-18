@@ -17,28 +17,36 @@ export function setStoredToken(token: string | null): void {
   }
 }
 
-function decodeJwtPayload(token: string): { exp?: number; role?: string; sub?: number } | null {
+export interface DecodedJwtPayload {
+  sub?: number;
+  role?: Role;
+  exp?: number;
+  iat?: number;
+}
+
+export function decodeJwtPayload(token: string): DecodedJwtPayload | null {
   try {
     const parts = token.split('.');
     if (parts.length !== 3) return null;
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
-    return JSON.parse(atob(padded)) as { exp?: number; role?: string; sub?: number };
+    return JSON.parse(atob(padded)) as DecodedJwtPayload;
   } catch {
     return null;
   }
+}
+
+export function getTokenRole(token: string | null): Role | null {
+  if (!token) return null;
+  const payload = decodeJwtPayload(token);
+  if (!payload || !payload.role) return null;
+  return VALID_ROLES.includes(payload.role) ? payload.role : null;
 }
 
 export function getTokenExpirationMs(token: string): number | null {
   const payload = decodeJwtPayload(token);
   if (!payload || typeof payload.exp !== 'number') return null;
   return payload.exp * 1000;
-}
-
-export function getTokenRole(token: string): Role | null {
-  const payload = decodeJwtPayload(token);
-  if (!payload || typeof payload.role !== 'string') return null;
-  return VALID_ROLES.includes(payload.role as Role) ? (payload.role as Role) : null;
 }
 
 export function isTokenExpired(token: string): boolean {

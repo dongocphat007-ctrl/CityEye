@@ -30,10 +30,13 @@ export function createAdminRouter(db: DatabaseSync): Router {
       req.body ?? {};
     if (
       typeof username !== 'string' ||
+      username.trim().length < 3 ||
       typeof email !== 'string' ||
+      !email.includes('@') ||
       typeof password !== 'string' ||
       password.length < 6 ||
       typeof fullName !== 'string' ||
+      fullName.trim().length < 2 ||
       !['CITIZEN', 'LEADER', 'OFFICER', 'SUPERVISOR', 'ADMIN'].includes(role)
     ) {
       res.status(400).json({ error: 'Thông tin tạo tài khoản không hợp lệ.' });
@@ -59,10 +62,10 @@ export function createAdminRouter(db: DatabaseSync): Router {
         email.trim().toLowerCase(),
         hashPassword(password),
         fullName.trim(),
-        typeof phone === 'string' ? phone.trim() : null,
+        typeof phone === 'string' && phone.trim() ? phone.trim() : null,
         role,
         areaId ? Number(areaId) : null,
-        categoryId ? Number(categoryId) : null,
+        role === 'OFFICER' && categoryId ? Number(categoryId) : null,
         isSuperAdmin ? 1 : 0,
         now,
         now,
@@ -74,14 +77,18 @@ export function createAdminRouter(db: DatabaseSync): Router {
       action: 'ADMIN_CREATE_USER',
       entityType: 'USER',
       entityId: newId,
-      details: { username, role },
+      details: { username: username.trim().toLowerCase(), role },
       ipAddress: req.ip,
     });
 
     const user = db
       .prepare(
-        `SELECT id, username, email, full_name, phone, role, area_id, category_id, is_super_admin, status
-         FROM users WHERE id = ?`,
+        `SELECT u.id, u.username, u.email, u.full_name, u.phone, u.role, u.area_id, u.category_id,
+                u.is_super_admin, u.status, u.created_at, a.name AS area_name, c.name AS category_name
+         FROM users u
+         LEFT JOIN areas a ON a.id = u.area_id
+         LEFT JOIN categories c ON c.id = u.category_id
+         WHERE u.id = ?`,
       )
       .get(newId);
     res.status(201).json({ user });
@@ -91,10 +98,23 @@ export function createAdminRouter(db: DatabaseSync): Router {
     const id = Number(req.params.id);
     const { fullName, phone, role, areaId, categoryId, status, resetPassword, isSuperAdmin } =
       req.body ?? {};
-    const existing = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+    const existing = db.prepare('SELECT id, role, status FROM users WHERE id = ?').get(id) as
+      | { id: number; role: string; status: string }
+      | undefined;
     if (!existing) {
       res.status(404).json({ error: 'Không tìm thấy người dùng.' });
       return;
+    }
+
+    if (id === req.user!.id) {
+      if (status === 'LOCKED') {
+        res.status(400).json({ error: 'Không thể tự khóa tài khoản Admin đang đăng nhập.' });
+        return;
+      }
+      if (role && role !== 'ADMIN') {
+        res.status(400).json({ error: 'Không thể tự hạ quyền tài khoản Admin đang đăng nhập.' });
+        return;
+      }
     }
 
     const now = new Date().toISOString();
@@ -106,10 +126,17 @@ export function createAdminRouter(db: DatabaseSync): Router {
       );
     }
     if (phone !== undefined) {
-      db.prepare('UPDATE users SET phone = ?, updated_at = ? WHERE id = ?').run(phone, now, id);
+      db.prepare('UPDATE users SET phone = ?, updated_at = ? WHERE id = ?').run(
+        typeof phone === 'string' && phone.trim() ? phone.trim() : null,
+        now,
+        id,
+      );
     }
     if (role && ['CITIZEN', 'LEADER', 'OFFICER', 'SUPERVISOR', 'ADMIN'].includes(role)) {
       db.prepare('UPDATE users SET role = ?, updated_at = ? WHERE id = ?').run(role, now, id);
+      if (role !== 'OFFICER' && categoryId === undefined) {
+        db.prepare('UPDATE users SET category_id = NULL, updated_at = ? WHERE id = ?').run(now, id);
+      }
     }
     if (areaId !== undefined) {
       db.prepare('UPDATE users SET area_id = ?, updated_at = ? WHERE id = ?').run(

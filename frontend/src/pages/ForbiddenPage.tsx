@@ -1,21 +1,26 @@
 import { ArrowLeft, Home, ShieldAlert } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { Role } from '../types';
 import { roleLabel } from '../components/StatusBadge';
+import type { Role } from '../types';
+
+interface ForbiddenState {
+  from?: string;
+  requiredRoles?: Role[];
+}
 
 export function ForbiddenPage({
-  userRole,
+  currentRole,
   homePath,
 }: {
-  userRole: Role;
+  currentRole: Role | null;
   homePath: string;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const state = (location.state as { from?: string; requiredRoles?: Role[] } | null) ?? null;
+  const state = (location.state as ForbiddenState | null) ?? null;
 
   return (
-    <div style={{ maxWidth: 560, margin: '28px auto', padding: '0 8px' }}>
+    <div style={{ maxWidth: 620, margin: '28px auto', padding: '0 8px' }}>
       <div className="card" style={{ textAlign: 'center', padding: '36px 24px' }}>
         <div
           style={{
@@ -23,40 +28,58 @@ export function ForbiddenPage({
             height: 64,
             borderRadius: 16,
             background: '#fee2e2',
-            color: '#dc2626',
+            color: '#b91c1c',
             display: 'inline-flex',
             alignItems: 'center',
             justifyContent: 'center',
             marginBottom: 14,
           }}
         >
-          <ShieldAlert size={34} />
+          <ShieldAlert size={32} />
         </div>
 
-        <h2 style={{ margin: '0 0 8px', color: '#991b1b' }}>
-          403 — Không có quyền truy cập
-        </h2>
-        <p style={{ margin: '0 0 14px', color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-          Tài khoản của bạn đang đăng nhập với vai trò{' '}
-          <strong>{roleLabel(userRole)}</strong> nên không được phép truy cập đường dẫn này.
+        <div
+          style={{
+            fontSize: '0.82rem',
+            fontWeight: 700,
+            letterSpacing: '0.06em',
+            color: '#b91c1c',
+            textTransform: 'uppercase',
+            marginBottom: 6,
+          }}
+        >
+          Lỗi 403 · Không có quyền truy cập
+        </div>
+
+        <h2 style={{ margin: '0 0 10px' }}>Bạn không có quyền truy cập trang này</h2>
+
+        <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem', margin: '0 0 18px' }}>
+          {currentRole ? (
+            <>
+              Tài khoản hiện tại đang đăng nhập với vai trò{' '}
+              <strong>{roleLabel(currentRole)}</strong>
+            </>
+          ) : (
+            'Phiên hiện tại chưa được cấp quyền'
+          )}
+          {state?.from && (
+            <>
+              {' '}
+              và không được phép mở đường dẫn <code>{state.from}</code>
+            </>
+          )}
+          .
         </p>
 
-        {state?.from && (
+        {state?.requiredRoles && state.requiredRoles.length > 0 && (
           <div
-            className="alert alert-danger"
-            style={{ justifyContent: 'center', marginBottom: 16, textAlign: 'left' }}
+            className="alert alert-warning"
+            style={{ justifyContent: 'center', marginBottom: 18, textAlign: 'left' }}
           >
-            <div>
-              <div>
-                Đường dẫn bị chặn: <code>{state.from}</code>
-              </div>
-              {state.requiredRoles && state.requiredRoles.length > 0 && (
-                <div style={{ fontSize: '0.82rem', marginTop: 4 }}>
-                  Yêu cầu vai trò:{' '}
-                  <strong>{state.requiredRoles.map(roleLabel).join(', ')}</strong>
-                </div>
-              )}
-            </div>
+            <span>
+              Vai trò được phép:{' '}
+              <strong>{state.requiredRoles.map((r) => roleLabel(r)).join(', ')}</strong>
+            </span>
           </div>
         )}
 
@@ -64,7 +87,13 @@ export function ForbiddenPage({
           <button
             type="button"
             className="btn"
-            onClick={() => navigate(-1)}
+            onClick={() => {
+              if (window.history.length > 1) {
+                navigate(-1);
+              } else {
+                navigate(homePath, { replace: true });
+              }
+            }}
           >
             <ArrowLeft size={16} /> Quay lại
           </button>
@@ -73,7 +102,7 @@ export function ForbiddenPage({
             className="btn btn-primary"
             onClick={() => navigate(homePath, { replace: true })}
           >
-            <Home size={16} /> Về trang chính ({roleLabel(userRole)})
+            <Home size={16} /> Về trang chính ({currentRole ? roleLabel(currentRole) : 'Đăng nhập'})
           </button>
         </div>
       </div>
