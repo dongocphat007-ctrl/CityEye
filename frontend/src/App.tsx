@@ -8,15 +8,24 @@ import {
   useNavigate,
   useParams,
 } from 'react-router-dom';
-import { apiRequest, getStoredToken, setStoredToken } from './api/client';
 import {
+  apiRequest,
+  getStoredToken,
+  getTokenExpirationMs,
+  isTokenExpired,
+  setStoredToken,
+  UNAUTHORIZED_EVENT,
+} from './api/client';
+import {
+  applyMockReportAction,
+  getMockHistoriesForReport,
   MOCK_AREAS,
   MOCK_CATEGORIES,
   MOCK_NOTIFICATIONS,
   MOCK_REPORTS,
   MOCK_ROLE_PROFILES,
 } from './config/mockRoles';
-import type { Area, Category, Report, Role, User } from './types';
+import type { Area, Category, Report, ReportHistory, Role, User } from './types';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PublicMapPage } from './pages/PublicMapPage';
@@ -125,12 +134,16 @@ function ReportRouteWrapper({
   categories,
   allReports,
   isMockMode,
+  mockHistoriesMap,
+  onMockAction,
   onUpdated,
 }: {
   user: User | null;
   categories: Category[];
   allReports: Report[];
   isMockMode: boolean;
+  mockHistoriesMap: Record<number, ReportHistory[]>;
+  onMockAction: (reportId: number, endpoint: string, body: Record<string, unknown>) => void;
   onUpdated: () => void;
 }) {
   const { id } = useParams();
@@ -146,7 +159,15 @@ function ReportRouteWrapper({
       categories={categories}
       allReports={allReports}
       isMockMode={isMockMode}
-      onClose={() => navigate(-1)}
+      mockHistoriesMap={mockHistoriesMap}
+      onMockAction={onMockAction}
+      onClose={() => {
+        if (window.history.length > 1) {
+          navigate(-1);
+        } else {
+          navigate(user ? homePathForRole(user.role) : '/login');
+        }
+      }}
       onUpdated={onUpdated}
     />
   );
@@ -159,9 +180,11 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [isMockMode, setIsMockMode] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [categories, setCategories] = useState<Category[]>(MOCK_CATEGORIES);
   const [areas, setAreas] = useState<Area[]>(MOCK_AREAS);
   const [allReports, setAllReports] = useState<Report[]>(MOCK_REPORTS);
+  const [mockHistoriesMap, setMockHistoriesMap] = useState<Record<number, ReportHistory[]>>({});
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [selectedReportId, setSelectedReportId] = useState<number | null>(null);
@@ -189,12 +212,20 @@ export function App() {
     loadMeta();
     const token = getStoredToken();
     if (token) {
+      if (isTokenExpired(token)) {
+        setStoredToken(null);
+        setAuthNotice('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+        setAuthChecked(true);
+        return;
+      }
       apiRequest<{ user: User }>('/auth/me')
         .then((res) => {
           setUser(res.user);
           setIsMockMode(false);
         })
-        .catch(() => setStoredToken(null))
+        .catch(() => {
+          setStoredToken(null);
+        })
         .finally(() => setAuthChecked(true));
       return;
     }
@@ -207,12 +238,59 @@ export function App() {
     setAuthChecked(true);
   }, []);
 
+  // Auto-logout on 401 Unauthorized or when JWT reaches its exp timestamp
   useEffect(() => {
-    if (!user) return;
-    if (isMockMode) {
-      setAllReports(MOCK_REPORTS);
+    const handleUnauthorized = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ reason?: string }>).detail;
+      setStoredToken(null);
+      sessionStorage.removeItem(MOCK_ROLE_STORAGE_KEY);
+      setIsMockMode(false);
+      setUser(null);
+      setShowSubmitModal(false);
+      setSelectedReportId(null);
+      setAuthNotice(detail?.reason || 'Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      navigate('/login', { replace: true });
+    };
+
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!user || isMockMode) return;
+    const token = getStoredToken();
+    if (!token) return;
+    const expMs = getTokenExpirationMs(token);
+    if (!expMs) return;
+
+    const remainingMs = expMs - Date.now();
+    if (remainingMs <= 0) {
+      setStoredToken(null);
+      setUser(null);
+      setAuthNotice('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      navigate('/login', { replace: true });
       return;
     }
+
+    // Clamp to max 24h per timer tick to avoid 32-bit setTimeout overflow
+    const delayMs = Math.min(remainingMs, 24 * 60 * 60 * 1000);
+    const timer = window.setTimeout(() => {
+      const latestToken = getStoredToken();
+      if (latestToken && isTokenExpired(latestToken)) {
+        setStoredToken(null);
+        setUser(null);
+        setShowSubmitModal(false);
+        setSelectedReportId(null);
+        setAuthNotice('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+        navigate('/login', { replace: true });
+      }
+    }, delayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [user, isMockMode, navigate]);
+
+  useEffect(() => {
+    if (!user || isMockMode) return;
     apiRequest<{ reports: Report[] }>('/reports')
       .then((res) => setAllReports(res.reports))
       .catch(() => {});
@@ -233,8 +311,35 @@ export function App() {
     setUser(profile.user);
     setCategories(MOCK_CATEGORIES);
     setAreas(MOCK_AREAS);
-    setAllReports(MOCK_REPORTS);
+    setAllReports((prev) => (prev.length > 0 ? prev : MOCK_REPORTS));
     navigate(homePathForRole(role));
+  };
+
+  const handleMockCreated = (newReport: Report) => {
+    setAllReports((prev) => [newReport, ...prev]);
+    setMockHistoriesMap((prev) => ({
+      ...prev,
+      [newReport.id]: getMockHistoriesForReport(newReport),
+    }));
+  };
+
+  const handleMockAction = (
+    reportId: number,
+    endpoint: string,
+    body: Record<string, unknown>,
+  ) => {
+    if (!user) return;
+    const result = applyMockReportAction({
+      reports: allReports,
+      historiesMap: mockHistoriesMap,
+      reportId,
+      user,
+      categories,
+      endpoint,
+      body,
+    });
+    setAllReports(result.reports);
+    setMockHistoriesMap(result.historiesMap);
   };
 
   const logout = () => {
@@ -303,8 +408,11 @@ export function App() {
                 <LoginPage
                   areas={areas}
                   initialTab="login"
+                  authNotice={authNotice}
+                  onClearNotice={() => setAuthNotice(null)}
                   onLoggedIn={(u) => {
                     sessionStorage.removeItem(MOCK_ROLE_STORAGE_KEY);
+                    setAuthNotice(null);
                     setIsMockMode(false);
                     setUser(u);
                     triggerRefresh();
@@ -325,8 +433,11 @@ export function App() {
                 <LoginPage
                   areas={areas}
                   initialTab="register"
+                  authNotice={authNotice}
+                  onClearNotice={() => setAuthNotice(null)}
                   onLoggedIn={(u) => {
                     sessionStorage.removeItem(MOCK_ROLE_STORAGE_KEY);
+                    setAuthNotice(null);
                     setIsMockMode(false);
                     setUser(u);
                     triggerRefresh();
@@ -465,6 +576,7 @@ export function App() {
                   user={user}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
+                  mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
               ) : (
@@ -570,6 +682,7 @@ export function App() {
                   user={user}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
+                  mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
               ) : (
@@ -587,6 +700,7 @@ export function App() {
                   user={user}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
+                  mockReports={allReports}
                   onSelectReport={(id) => setSelectedReportId(id)}
                 />
               ) : (
@@ -616,6 +730,8 @@ export function App() {
                   categories={categories}
                   allReports={allReports}
                   isMockMode={isMockMode}
+                  mockHistoriesMap={mockHistoriesMap}
+                  onMockAction={handleMockAction}
                   onUpdated={triggerRefresh}
                 />
               ) : (
@@ -648,6 +764,10 @@ export function App() {
           areas={areas}
           initialDraft={submitDraft}
           isMockMode={isMockMode}
+          currentUser={user}
+          mockReports={allReports}
+          onMockCreated={handleMockCreated}
+          onMockMeToo={(id) => handleMockAction(id, `/reports/${id}/me-too`, {})}
           onClose={() => setShowSubmitModal(false)}
           onSubmitted={triggerRefresh}
         />
@@ -660,6 +780,8 @@ export function App() {
           categories={categories}
           allReports={allReports}
           isMockMode={isMockMode}
+          mockHistoriesMap={mockHistoriesMap}
+          onMockAction={handleMockAction}
           onClose={() => setSelectedReportId(null)}
           onUpdated={triggerRefresh}
         />

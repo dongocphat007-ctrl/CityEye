@@ -1,7 +1,8 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { AlertTriangle, Camera, Crosshair, Sparkles, ThumbsUp, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import type { Area, Category, Report } from '../types';
+import { mockHaversineMeters } from '../config/mockRoles';
+import type { Area, Category, Report, User } from '../types';
 import { MapView } from './MapView';
 
 const DEMO_SAMPLE_PHOTO = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
@@ -24,6 +25,10 @@ export function SubmitReportModal({
   onClose,
   onSubmitted,
   isMockMode = false,
+  currentUser,
+  mockReports = [],
+  onMockCreated,
+  onMockMeToo,
 }: {
   categories: Category[];
   areas: Area[];
@@ -31,6 +36,10 @@ export function SubmitReportModal({
   onClose: () => void;
   onSubmitted: () => void;
   isMockMode?: boolean;
+  currentUser?: User | null;
+  mockReports?: Report[];
+  onMockCreated?: (report: Report) => void;
+  onMockMeToo?: (reportId: number) => void;
 }) {
   const quarters = areas.filter((a) => a.type === 'QUARTER');
   const [title, setTitle] = useState(initialDraft?.title ?? '');
@@ -61,7 +70,17 @@ export function SubmitReportModal({
   // Check nearby duplicates when coords or category change
   useEffect(() => {
     if (isMockMode) {
-      setNearby([]);
+      const list = mockReports
+        .filter(
+          (r) =>
+            !r.isSensitive &&
+            r.categoryId === categoryId &&
+            ['MOI_GUI', 'DA_TIEP_NHAN', 'DANG_XU_LY'].includes(r.status),
+        )
+        .map((r) => ({ ...r, distanceMeters: mockHaversineMeters(lat, lng, r.latitude, r.longitude) }))
+        .filter((r) => r.distanceMeters <= 150)
+        .sort((a, b) => a.distanceMeters - b.distanceMeters);
+      setNearby(list);
       return;
     }
     let active = true;
@@ -96,14 +115,27 @@ export function SubmitReportModal({
 
   const runAiAnalyze = async () => {
     if (isMockMode) {
+      const text = `${title} ${description}`.toLowerCase();
+      let matched = categories[0];
+      if (text.includes('rác') || text.includes('vệ sinh') || text.includes('mùi')) {
+        matched = categories.find((c) => c.code === 'SANITATION') ?? matched;
+      } else if (text.includes('ổ gà') || text.includes('đường') || text.includes('hố ga')) {
+        matched = categories.find((c) => c.code === 'TRAFFIC') ?? matched;
+      } else if (text.includes('karaoke') || text.includes('ồn') || text.includes('trật tự')) {
+        matched = categories.find((c) => c.code === 'PUBLIC_ORDER') ?? matched;
+      } else if (text.includes('điện') || text.includes('nước') || text.includes('đèn')) {
+        matched = categories.find((c) => c.code === 'ELECTRIC_WATER') ?? matched;
+      }
+      const isSpam = text.includes('quảng cáo') || text.includes('cho vay');
       setAiResult({
-        suggestedCategoryId: categories[0]?.id ?? 1,
-        suggestedCategoryName: categories[0]?.name ?? 'Điện / Nước',
+        suggestedCategoryId: matched?.id ?? 1,
+        suggestedCategoryName: matched?.name ?? 'Điện / Nước',
         confidence: 0.9,
-        urgency: 'HIGH',
-        flagged: false,
-        flagReason: null,
+        urgency: text.includes('nguy hiểm') || text.includes('chập') ? 'CRITICAL' : 'HIGH',
+        flagged: isSpam,
+        flagReason: isSpam ? 'Phát hiện từ khóa nghi ngờ spam/quảng cáo' : null,
       });
+      if (matched) setCategoryId(matched.id);
       return;
     }
     try {
@@ -137,6 +169,17 @@ export function SubmitReportModal({
   };
 
   const voteMeToo = async (reportId: number) => {
+    if (isMockMode) {
+      onMockMeToo?.(reportId);
+      setNearby((prev) =>
+        prev.map((r) =>
+          r.id === reportId
+            ? { ...r, meTooCount: r.meTooCount + 1, hasVotedMeToo: true }
+            : r,
+        ),
+      );
+      return;
+    }
     try {
       await apiRequest(`/reports/${reportId}/me-too`, { method: 'POST' });
       setNearby((prev) =>
@@ -159,6 +202,64 @@ export function SubmitReportModal({
       return;
     }
     if (isMockMode) {
+      const cat = categories.find((c) => c.id === categoryId) ?? categories[0];
+      const area = areas.find((a) => a.id === areaId) ?? areas[0];
+      const now = new Date().toISOString();
+      const nextNum = mockReports.length + 1;
+      const newReport: Report = {
+        id: Date.now(),
+        code: `CE-2026-${String(nextNum).padStart(4, '0')}`,
+        title: title.trim(),
+        description: description.trim(),
+        categoryId: cat?.id ?? categoryId,
+        categoryName: cat?.name ?? 'Khác',
+        categoryCode: cat?.code ?? 'OTHER',
+        categoryColor: cat?.color ?? '#0d9488',
+        slaDays: cat?.sla_days ?? 2,
+        areaId: area?.id ?? areaId,
+        areaName: area?.name ?? 'Khu phố 1',
+        reporterId: currentUser?.id ?? 101,
+        reporterName: isAnonymous ? 'Người dân ẩn danh' : currentUser?.full_name ?? 'Nguyễn Thị An',
+        reporterPhone: isAnonymous ? null : currentUser?.phone ?? null,
+        isAnonymous,
+        isSensitive: cat?.is_sensitive === 1,
+        isOwn: true,
+        status: 'MOI_GUI',
+        needsSupplement: false,
+        closeReasonType: null,
+        closeReason: null,
+        mergedIntoId: null,
+        urgency: (aiResult?.urgency as Report['urgency']) ?? 'MEDIUM',
+        latitude: lat,
+        longitude: lng,
+        address: address.trim(),
+        beforeImages: images,
+        afterImages: [],
+        afterLatitude: null,
+        afterLongitude: null,
+        gpsDistanceMeters: null,
+        aiSuggestedCategoryId: aiResult?.suggestedCategoryId ?? null,
+        aiSuggestedCategoryName: aiResult?.suggestedCategoryName ?? null,
+        aiConfidence: aiResult?.confidence ?? null,
+        aiFlagged: aiResult?.flagged ?? false,
+        aiFlagReason: aiResult?.flagReason ?? null,
+        assignedOfficerId: null,
+        assignedOfficerName: null,
+        acceptedAt: null,
+        slaDeadlineAt: null,
+        isOverdue: false,
+        completedAt: null,
+        supervisorApproved: false,
+        closedAt: null,
+        reopenCount: 0,
+        rating: null,
+        ratingComment: null,
+        meTooCount: 0,
+        hasVotedMeToo: false,
+        createdAt: now,
+        updatedAt: now,
+      };
+      onMockCreated?.(newReport);
       onSubmitted();
       onClose();
       return;
