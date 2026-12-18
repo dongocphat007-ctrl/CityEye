@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, Play, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Lock, Play, Plus, Trash2, Unlock, UserCheck } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import {
   MOCK_ADMIN_CONFIGS,
@@ -41,11 +41,13 @@ export function AdminPage({
   initialTab = 'users',
   onTabChange,
   isMockMode = false,
+  currentUserId,
 }: {
   onChanged: () => void;
   initialTab?: AdminTab;
   onTabChange?: (tab: AdminTab) => void;
   isMockMode?: boolean;
+  currentUserId?: number;
 }) {
   const [tab, setTab] = useState<AdminTab>(initialTab);
 
@@ -61,6 +63,7 @@ export function AdminPage({
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [userFilterStatus, setUserFilterStatus] = useState<string>('');
+  const [userFilterRole, setUserFilterRole] = useState<string>('');
   const [userSearch, setUserSearch] = useState('');
 
   // Forms
@@ -73,6 +76,7 @@ export function AdminPage({
     role: 'OFFICER' as Role,
     areaId: 2,
     categoryId: 1,
+    isSuperAdmin: false,
   });
   const [newCat, setNewCat] = useState({
     code: '',
@@ -137,14 +141,14 @@ export function AdminPage({
       setUsers((prev) => [
         {
           id: Date.now(),
-          username: newUser.username,
-          email: newUser.email,
-          full_name: newUser.fullName,
-          phone: newUser.phone || null,
+          username: newUser.username.trim().toLowerCase(),
+          email: newUser.email.trim().toLowerCase(),
+          full_name: newUser.fullName.trim(),
+          phone: newUser.phone.trim() || null,
           role: newUser.role,
           area_id: newUser.areaId,
           category_id: newUser.role === 'OFFICER' ? newUser.categoryId : null,
-          is_super_admin: 0,
+          is_super_admin: newUser.role === 'ADMIN' && newUser.isSuperAdmin ? 1 : 0,
           status: 'ACTIVE',
           area_name: areas.find((a) => a.id === newUser.areaId)?.name ?? null,
           category_name:
@@ -154,7 +158,7 @@ export function AdminPage({
         },
         ...prev,
       ]);
-      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '' });
+      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '', isSuperAdmin: false });
       flash('Đã tạo tài khoản mẫu (chế độ dữ liệu giả).', false);
       return;
     }
@@ -164,9 +168,10 @@ export function AdminPage({
         body: JSON.stringify({
           ...newUser,
           categoryId: newUser.role === 'OFFICER' ? newUser.categoryId : null,
+          isSuperAdmin: newUser.role === 'ADMIN' ? newUser.isSuperAdmin : false,
         }),
       });
-      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '' });
+      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '', isSuperAdmin: false });
       flash('Đã tạo tài khoản mới.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Lỗi tạo tài khoản');
@@ -179,6 +184,10 @@ export function AdminPage({
         prev.map((u) => {
           if (u.id !== id) return u;
           const next = { ...u, ...payload } as User;
+          if (payload.role && payload.role !== 'OFFICER' && !('categoryId' in payload)) {
+            next.category_id = null;
+            next.category_name = null;
+          }
           if ('areaId' in payload) {
             const aid = payload.areaId ? Number(payload.areaId) : null;
             next.area_id = aid;
@@ -372,16 +381,25 @@ export function AdminPage({
 
   const filteredUsers = users.filter((u) => {
     if (userFilterStatus && u.status !== userFilterStatus) return false;
+    if (userFilterRole && u.role !== userFilterRole) return false;
     if (userSearch.trim()) {
       const q = userSearch.trim().toLowerCase();
       return (
         u.username.toLowerCase().includes(q) ||
         u.full_name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q)
+        u.email.toLowerCase().includes(q) ||
+        (u.phone ?? '').toLowerCase().includes(q)
       );
     }
     return true;
   });
+
+  const userCounts = {
+    total: users.length,
+    active: users.filter((u) => u.status === 'ACTIVE').length,
+    pending: users.filter((u) => u.status === 'PENDING').length,
+    locked: users.filter((u) => u.status === 'LOCKED').length,
+  };
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -417,13 +435,39 @@ export function AdminPage({
 
       {tab === 'users' && (
         <div style={{ display: 'grid', gap: 16 }}>
+          <div className="grid-4">
+            <div className="stat-card">
+              <span className="stat-label">Tổng số tài khoản</span>
+              <span className="stat-value">{userCounts.total}</span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Đang hoạt động</span>
+              <span className="stat-value" style={{ color: '#15803d' }}>
+                {userCounts.active}
+              </span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Chờ Admin duyệt</span>
+              <span className="stat-value" style={{ color: '#d97706' }}>
+                {userCounts.pending}
+              </span>
+            </div>
+            <div className="stat-card">
+              <span className="stat-label">Đang bị khóa</span>
+              <span className="stat-value" style={{ color: '#dc2626' }}>
+                {userCounts.locked}
+              </span>
+            </div>
+          </div>
+
           <form className="card" onSubmit={createUser}>
             <h3 style={{ marginTop: 0 }}>Tạo tài khoản mới</h3>
             <div className="grid-4">
               <input
                 className="input"
                 required
-                placeholder="Username"
+                minLength={3}
+                placeholder="Username (>=3 ký tự)"
                 value={newUser.username}
                 onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
               />
@@ -438,6 +482,7 @@ export function AdminPage({
               <input
                 className="input"
                 required
+                minLength={2}
                 placeholder="Họ và tên"
                 value={newUser.fullName}
                 onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })}
@@ -498,6 +543,16 @@ export function AdminPage({
                   ))}
                 </select>
               )}
+              {newUser.role === 'ADMIN' && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.84rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={newUser.isSuperAdmin}
+                    onChange={(e) => setNewUser({ ...newUser, isSuperAdmin: e.target.checked })}
+                  />
+                  Super Admin (xem ẩn danh)
+                </label>
+              )}
               <button className="btn btn-primary btn-sm" type="submit">
                 <Plus size={14} /> Tạo tài khoản
               </button>
@@ -509,10 +564,23 @@ export function AdminPage({
               <input
                 className="input"
                 style={{ flex: '1 1 200px', maxWidth: 280 }}
-                placeholder="Tìm username, họ tên, email..."
+                placeholder="Tìm username, họ tên, email, SĐT..."
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
               />
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={userFilterRole}
+                onChange={(e) => setUserFilterRole(e.target.value)}
+              >
+                <option value="">Tất cả vai trò</option>
+                <option value="CITIZEN">Người dân</option>
+                <option value="LEADER">Tổ trưởng KP</option>
+                <option value="OFFICER">Cán bộ xử lý</option>
+                <option value="SUPERVISOR">Giám sát viên</option>
+                <option value="ADMIN">Admin</option>
+              </select>
               <select
                 className="select"
                 style={{ width: 'auto' }}
@@ -530,8 +598,8 @@ export function AdminPage({
               <table>
                 <thead>
                   <tr>
-                    <th>Username</th>
-                    <th>Họ tên</th>
+                    <th>Tài khoản</th>
+                    <th>Họ tên &amp; Liên hệ</th>
                     <th>Vai trò</th>
                     <th>Khu vực</th>
                     <th>Lĩnh vực (Cán bộ)</th>
@@ -540,120 +608,194 @@ export function AdminPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        <strong>@{u.username}</strong>
-                        {u.is_super_admin === 1 && (
-                          <span className="badge" style={{ marginLeft: 6, background: '#fee2e2', color: '#991b1b' }}>
-                            Super
-                          </span>
-                        )}
-                      </td>
-                      <td>{u.full_name}</td>
-                      <td>
-                        <select
-                          className="select"
-                          style={{ minWidth: 120 }}
-                          value={u.role}
-                          onChange={(e) => updateUserField(u.id, { role: e.target.value })}
-                        >
-                          <option value="CITIZEN">CITIZEN</option>
-                          <option value="LEADER">LEADER</option>
-                          <option value="OFFICER">OFFICER</option>
-                          <option value="SUPERVISOR">SUPERVISOR</option>
-                          <option value="ADMIN">ADMIN</option>
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          className="select"
-                          style={{ minWidth: 130 }}
-                          value={u.area_id ?? ''}
-                          onChange={(e) =>
-                            updateUserField(u.id, {
-                              areaId: e.target.value ? Number(e.target.value) : null,
-                            })
-                          }
-                        >
-                          <option value="">— Chưa gán —</option>
-                          {areas.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          className="select"
-                          style={{ minWidth: 140 }}
-                          value={u.category_id ?? ''}
-                          disabled={u.role !== 'OFFICER'}
-                          onChange={(e) =>
-                            updateUserField(u.id, {
-                              categoryId: e.target.value ? Number(e.target.value) : null,
-                            })
-                          }
-                        >
-                          <option value="">—</option>
-                          {categories.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <span
-                          className="badge"
-                          style={{
-                            background:
-                              u.status === 'ACTIVE'
-                                ? '#dcfce7'
-                                : u.status === 'PENDING'
-                                  ? '#fef3c7'
-                                  : '#fee2e2',
-                            color:
-                              u.status === 'ACTIVE'
-                                ? '#15803d'
-                                : u.status === 'PENDING'
-                                  ? '#b45309'
-                                  : '#b91c1c',
-                          }}
-                        >
-                          {u.status}
-                        </span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          {u.status !== 'ACTIVE' ? (
-                            <button
-                              className="btn btn-sm btn-success"
-                              onClick={() => updateUserField(u.id, { status: 'ACTIVE' })}
-                            >
-                              {u.status === 'PENDING' ? 'Duyệt' : 'Kích hoạt'}
-                            </button>
-                          ) : (
-                            <button
-                              className="btn btn-sm btn-danger"
-                              onClick={() => updateUserField(u.id, { status: 'LOCKED' })}
-                            >
-                              Khóa
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => handleResetPassword(u)}
-                            title="Đặt lại mật khẩu"
-                          >
-                            <KeyRound size={13} /> Mật khẩu
-                          </button>
-                        </div>
+                  {filteredUsers.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
+                        Không tìm thấy tài khoản nào khớp bộ lọc.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    filteredUsers.map((u) => {
+                      const isSelf = currentUserId != null && u.id === currentUserId;
+                      return (
+                        <tr key={u.id}>
+                          <td>
+                            <strong>@{u.username}</strong>
+                            {u.is_super_admin === 1 && (
+                              <span className="badge" style={{ marginLeft: 6, background: '#fee2e2', color: '#991b1b' }}>
+                                Super
+                              </span>
+                            )}
+                            {isSelf && (
+                              <span className="badge" style={{ marginLeft: 6, background: '#e0f2fe', color: '#0369a1' }}>
+                                Bạn
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>{u.full_name}</div>
+                            <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                              {u.email}
+                              {u.phone ? ` · ${u.phone}` : ''}
+                            </div>
+                          </td>
+                          <td>
+                            <select
+                              className="select"
+                              style={{ minWidth: 145 }}
+                              value={u.role}
+                              disabled={isSelf}
+                              title={isSelf ? 'Không thể tự đổi vai trò tài khoản đang đăng nhập' : 'Gán vai trò'}
+                              onChange={(e) =>
+                                updateUserField(
+                                  u.id,
+                                  { role: e.target.value },
+                                  `Đã gán vai trò ${e.target.value} cho @${u.username}.`,
+                                )
+                              }
+                            >
+                              <option value="CITIZEN">Người dân (CITIZEN)</option>
+                              <option value="LEADER">Tổ trưởng (LEADER)</option>
+                              <option value="OFFICER">Cán bộ (OFFICER)</option>
+                              <option value="SUPERVISOR">Giám sát (SUPERVISOR)</option>
+                              <option value="ADMIN">Admin (ADMIN)</option>
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="select"
+                              style={{ minWidth: 130 }}
+                              value={u.area_id ?? ''}
+                              onChange={(e) =>
+                                updateUserField(
+                                  u.id,
+                                  { areaId: e.target.value ? Number(e.target.value) : null },
+                                  `Đã cập nhật khu vực cho @${u.username}.`,
+                                )
+                              }
+                            >
+                              <option value="">— Chưa gán —</option>
+                              {areas.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <select
+                              className="select"
+                              style={{ minWidth: 140 }}
+                              value={u.category_id ?? ''}
+                              disabled={u.role !== 'OFFICER'}
+                              onChange={(e) =>
+                                updateUserField(
+                                  u.id,
+                                  { categoryId: e.target.value ? Number(e.target.value) : null },
+                                  `Đã gán lĩnh vực cho @${u.username}.`,
+                                )
+                              }
+                            >
+                              <option value="">—</option>
+                              {categories.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <span
+                              className="badge"
+                              style={{
+                                background:
+                                  u.status === 'ACTIVE'
+                                    ? '#dcfce7'
+                                    : u.status === 'PENDING'
+                                      ? '#fef3c7'
+                                      : '#fee2e2',
+                                color:
+                                  u.status === 'ACTIVE'
+                                    ? '#15803d'
+                                    : u.status === 'PENDING'
+                                      ? '#b45309'
+                                      : '#b91c1c',
+                              }}
+                            >
+                              {u.status === 'ACTIVE'
+                                ? 'Đang hoạt động'
+                                : u.status === 'PENDING'
+                                  ? 'Chờ duyệt'
+                                  : 'Đã khóa'}
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                              {u.status === 'PENDING' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success"
+                                  onClick={() =>
+                                    updateUserField(
+                                      u.id,
+                                      { status: 'ACTIVE' },
+                                      `Đã duyệt kích hoạt tài khoản @${u.username}.`,
+                                    )
+                                  }
+                                >
+                                  <UserCheck size={13} /> Duyệt
+                                </button>
+                              )}
+                              {u.status === 'LOCKED' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-success"
+                                  onClick={() =>
+                                    updateUserField(
+                                      u.id,
+                                      { status: 'ACTIVE' },
+                                      `Đã mở khóa tài khoản @${u.username}.`,
+                                    )
+                                  }
+                                >
+                                  <Unlock size={13} /> Mở khóa
+                                </button>
+                              )}
+                              {u.status === 'ACTIVE' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-danger"
+                                  disabled={isSelf}
+                                  title={
+                                    isSelf
+                                      ? 'Không thể tự khóa tài khoản đang đăng nhập'
+                                      : 'Khóa tài khoản'
+                                  }
+                                  onClick={() =>
+                                    updateUserField(
+                                      u.id,
+                                      { status: 'LOCKED' },
+                                      `Đã khóa tài khoản @${u.username}.`,
+                                    )
+                                  }
+                                >
+                                  <Lock size={13} /> Khóa
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => handleResetPassword(u)}
+                                title="Đặt lại mật khẩu"
+                              >
+                                <KeyRound size={13} /> Mật khẩu
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
                 </tbody>
               </table>
             </div>

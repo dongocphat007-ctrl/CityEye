@@ -24,7 +24,7 @@ import { roleLabel } from './StatusBadge';
 
 export function AppLayout({
   user,
-  effectiveRole,
+  menuRole,
   isMockMode,
   currentPath,
   onNavigate,
@@ -38,7 +38,7 @@ export function AppLayout({
   children,
 }: {
   user: User | null;
-  effectiveRole?: Role | null;
+  menuRole?: Role | null;
   isMockMode: boolean;
   currentPath: string;
   onNavigate: (path: string) => void;
@@ -58,9 +58,9 @@ export function AppLayout({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
 
-  const resolvedRole = effectiveRole ?? user?.role ?? null;
-  const menuGroups = getMenuGroupsForRole(resolvedRole);
-  const mobileItems = getMobilePrimaryItems(resolvedRole);
+  const effectiveRole = menuRole !== undefined ? menuRole : (user?.role ?? null);
+  const menuGroups = getMenuGroupsForRole(effectiveRole);
+  const mobileItems = getMobilePrimaryItems(effectiveRole);
 
   // Close mobile drawer when route changes
   useEffect(() => {
@@ -352,7 +352,7 @@ export function AppLayout({
             ))}
           </nav>
 
-          {/* Bộ chuyển đổi nhanh 5 vai trò (chỉ hiện khi chưa đăng nhập token thật) */}
+          {/* Bộ chuyển đổi nhanh 5 vai trò (chỉ hiện ở chế độ dữ liệu giả hoặc chưa đăng nhập) */}
           {!sidebarCollapsed && (isMockMode || !user) && (
             <div className="sidebar-role-box">
               <div className="sidebar-role-box-title">

@@ -409,4 +409,79 @@ describe('CityEye End-to-End API & Business Rules', () => {
       .set('Authorization', 'Bearer invalid.expired.token');
     expect(unauthRes.status).toBe(401);
   });
+
+  it('allows Admin to list users, create user, assign role, lock and unlock account', async () => {
+    const adminToken = await loginAs(app, 'admin');
+
+    // 1. List users
+    const listRes = await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.users.length).toBeGreaterThanOrEqual(9);
+
+    // 2. Create a new user
+    const createRes = await request(app)
+      .post('/api/admin/users')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        username: 'canbo_moi',
+        email: 'canbo_moi@cityeye.local',
+        password: 'Password123!',
+        fullName: 'Trần Văn Mới',
+        phone: '0908111222',
+        role: 'CITIZEN',
+        areaId: 2,
+      });
+    expect(createRes.status).toBe(201);
+    const createdId = createRes.body.user.id as number;
+    expect(createRes.body.user.role).toBe('CITIZEN');
+    expect(createRes.body.user.area_name).toBe('Khu phố 1');
+
+    // 3. Assign role LEADER & areaId 3
+    const assignRes = await request(app)
+      .patch(`/api/admin/users/${createdId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ role: 'LEADER', areaId: 3 });
+    expect(assignRes.status).toBe(200);
+    expect(assignRes.body.user.role).toBe('LEADER');
+    expect(assignRes.body.user.area_name).toBe('Khu phố 2');
+
+    // 4. Lock user -> login must fail with 403
+    const lockRes = await request(app)
+      .patch(`/api/admin/users/${createdId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'LOCKED' });
+    expect(lockRes.status).toBe(200);
+    expect(lockRes.body.user.status).toBe('LOCKED');
+
+    const blockedLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'canbo_moi', password: 'Password123!' });
+    expect(blockedLogin.status).toBe(403);
+
+    // 5. Unlock user -> login succeeds with assigned LEADER role
+    const unlockRes = await request(app)
+      .patch(`/api/admin/users/${createdId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'ACTIVE' });
+    expect(unlockRes.status).toBe(200);
+    expect(unlockRes.body.user.status).toBe('ACTIVE');
+
+    const okLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ username: 'canbo_moi', password: 'Password123!' });
+    expect(okLogin.status).toBe(200);
+    expect(okLogin.body.user.role).toBe('LEADER');
+
+    // 6. Admin cannot self-lock (admin user id = 9 in seed)
+    const meAdmin = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`);
+    const selfLock = await request(app)
+      .patch(`/api/admin/users/${meAdmin.body.user.id}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'LOCKED' });
+    expect(selfLock.status).toBe(400);
+  });
 });
