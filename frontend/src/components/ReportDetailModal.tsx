@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Crosshair,
   MapPin,
   RotateCcw,
   ShieldAlert,
@@ -28,6 +29,8 @@ export function ReportDetailModal({
   onClose,
   onUpdated,
   isMockMode = false,
+  mockHistoriesMap = {},
+  onMockAction,
 }: {
   reportId: number;
   user: User | null;
@@ -36,6 +39,8 @@ export function ReportDetailModal({
   onClose: () => void;
   onUpdated: () => void;
   isMockMode?: boolean;
+  mockHistoriesMap?: Record<number, ReportHistory[]>;
+  onMockAction?: (reportId: number, endpoint: string, body: Record<string, unknown>) => void;
 }) {
   const [report, setReport] = useState<Report | null>(null);
   const [histories, setHistories] = useState<ReportHistory[]>([]);
@@ -59,6 +64,7 @@ export function ReportDetailModal({
 
   // Citizen supplement / rating / reopen
   const [suppText, setSuppText] = useState('');
+  const [suppImages, setSuppImages] = useState<string[]>([]);
   const [ratingScore, setRatingScore] = useState<number>(5);
   const [ratingComment, setRatingComment] = useState('');
   const [reopenReason, setReopenReason] = useState('');
@@ -70,7 +76,7 @@ export function ReportDetailModal({
       const found = allReports.find((r) => r.id === reportId) ?? allReports[0] ?? null;
       if (found) {
         setReport(found);
-        setHistories(getMockHistoriesForReport(found));
+        setHistories(mockHistoriesMap[found.id] ?? getMockHistoriesForReport(found));
         setSelectedCatId(found.categoryId);
         setAfterLat(found.latitude);
         setAfterLng(found.longitude);
@@ -113,15 +119,25 @@ export function ReportDetailModal({
 
   useEffect(() => {
     loadDetail();
-  }, [reportId]);
+  }, [reportId, isMockMode, allReports, mockHistoriesMap]);
 
   const runAction = async (endpoint: string, body: Record<string, unknown>) => {
+    setError(null);
     if (isMockMode) {
-      setError('Đang ở chế độ dữ liệu giả: thao tác xử lý lưu về Backend chỉ khả dụng khi đăng nhập Backend thật.');
+      try {
+        onMockAction?.(reportId, endpoint, body);
+        setNote('');
+        setReason('');
+        setSuppText('');
+        setSuppImages([]);
+        setReopenReason('');
+        onUpdated();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Thao tác thất bại.');
+      }
       return;
     }
     setSubmitting(true);
-    setError(null);
     try {
       await apiRequest(endpoint, {
         method: 'POST',
@@ -129,6 +145,9 @@ export function ReportDetailModal({
       });
       setNote('');
       setReason('');
+      setSuppText('');
+      setSuppImages([]);
+      setReopenReason('');
       await loadDetail();
       onUpdated();
     } catch (err) {
@@ -136,6 +155,37 @@ export function ReportDetailModal({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSupplementFiles = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []).slice(0, 3);
+    const urls = await Promise.all(
+      files.map(
+        (f) =>
+          new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.readAsDataURL(f);
+          }),
+      ),
+    );
+    setSuppImages((prev) => [...prev, ...urls].slice(0, 4));
+  };
+
+  const useBrowserAfterGps = () => {
+    if (!navigator.geolocation) {
+      setError('Trình duyệt không hỗ trợ GPS.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setAfterLat(Number(pos.coords.latitude.toFixed(6)));
+        setAfterLng(Number(pos.coords.longitude.toFixed(6)));
+      },
+      () => {
+        setError('Không lấy được GPS trình duyệt. Bạn có thể nhập tọa độ thủ công.');
+      },
+    );
   };
 
   const handleAfterFiles = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -350,6 +400,12 @@ export function ReportDetailModal({
           >
             <h4 style={{ margin: '0 0 10px' }}>Thao tác xử lý theo vai trò</h4>
 
+            {error && (
+              <div className="alert alert-danger" style={{ marginBottom: 10 }}>
+                <AlertTriangle size={16} /> <span>{error}</span>
+              </div>
+            )}
+
             {/* CITIZEN: Supplement */}
             {report.isOwn && report.status === 'MOI_GUI' && report.needsSupplement && (
               <div style={{ marginBottom: 12 }}>
@@ -363,15 +419,30 @@ export function ReportDetailModal({
                     placeholder="Nhập mô tả bổ sung..."
                   />
                 </div>
-                <button
-                  className="btn btn-primary btn-sm"
-                  disabled={submitting}
-                  onClick={() =>
-                    runAction(`/reports/${report.id}/supplement`, { description: suppText })
-                  }
-                >
-                  Gửi bổ sung
-                </button>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
+                    + Ảnh bổ sung ({suppImages.length})
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      hidden
+                      onChange={handleSupplementFiles}
+                    />
+                  </label>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    disabled={submitting}
+                    onClick={() =>
+                      runAction(`/reports/${report.id}/supplement`, {
+                        description: suppText,
+                        additionalImages: suppImages,
+                      })
+                    }
+                  >
+                    Gửi bổ sung
+                  </button>
+                </div>
               </div>
             )}
 
@@ -693,6 +764,13 @@ export function ReportDetailModal({
                             }
                           >
                             + Dùng ảnh nghiệm thu mẫu
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={useBrowserAfterGps}
+                          >
+                            <Crosshair size={14} /> Lấy GPS hiện tại
                           </button>
                         </div>
                         <div className="grid-2" style={{ marginBottom: 8 }}>

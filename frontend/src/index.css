@@ -432,6 +432,36 @@ textarea {
   font-size: 0.85rem;
 }
 
+.mock-mode-banner-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mock-inline-roles {
+  display: none;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.mock-inline-role-btn {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid #99f6e4;
+  background: #ffffff;
+  color: var(--primary-dark);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mock-inline-role-btn.active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
 .mobile-bottom-nav {
   display: none;
 }
@@ -502,7 +532,11 @@ textarea {
   }
 
   .main-content {
-    padding: 12px 12px 90px;
+    padding: 12px 12px 114px;
+  }
+
+  .mock-inline-roles {
+    display: flex;
   }
 
   .mobile-bottom-nav {
@@ -558,9 +592,19 @@ textarea {
   }
 }
 
+@media (max-width: 640px) {
+  .role-switcher-pill {
+    display: none;
+  }
+}
+
 @media (max-width: 480px) {
   .hide-xs {
     display: none;
+  }
+
+  .brand img {
+    height: 28px;
   }
 
   .role-switcher-select {

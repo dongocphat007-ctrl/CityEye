@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Filter, Plus, Search } from 'lucide-react';
+import { Filter, Plus, RotateCcw, Search } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import type { Area, Category, Report, User } from '../types';
 import { ReportCard } from '../components/ReportCard';
@@ -40,11 +40,14 @@ export function DashboardPage({
   const [status, setStatus] = useState(presetStatus ?? '');
   const [categoryId, setCategoryId] = useState('');
   const [areaId, setAreaId] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [onlyMine, setOnlyMine] = useState(
     presetOnlyMine ?? (user.role === 'CITIZEN' || user.role === 'OFFICER'),
   );
   const [overdueOnly, setOverdueOnly] = useState(presetOverdue ?? false);
   const [aiFlaggedOnly, setAiFlaggedOnly] = useState(presetAiFlagged ?? false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setStatus(presetStatus ?? '');
@@ -55,6 +58,7 @@ export function DashboardPage({
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       if (isMockMode) {
         let filtered = [...mockReports];
@@ -90,6 +94,18 @@ export function DashboardPage({
         if (areaId) {
           filtered = filtered.filter((r) => r.areaId === Number(areaId));
         }
+        if (fromDate) {
+          const fromMs = new Date(fromDate).getTime();
+          if (Number.isFinite(fromMs)) {
+            filtered = filtered.filter((r) => new Date(r.createdAt).getTime() >= fromMs);
+          }
+        }
+        if (toDate) {
+          const toMs = new Date(toDate).getTime() + 86400000;
+          if (Number.isFinite(toMs)) {
+            filtered = filtered.filter((r) => new Date(r.createdAt).getTime() <= toMs);
+          }
+        }
         if (overdueOnly) {
           filtered = filtered.filter((r) => r.isOverdue);
         }
@@ -115,11 +131,15 @@ export function DashboardPage({
       if (status) qs.set('status', status);
       if (categoryId) qs.set('categoryId', categoryId);
       if (areaId) qs.set('areaId', areaId);
+      if (fromDate) qs.set('fromDate', fromDate);
+      if (toDate) qs.set('toDate', toDate);
       if (onlyMine) qs.set('onlyMine', '1');
       if (overdueOnly) qs.set('overdueOnly', '1');
       if (aiFlaggedOnly) qs.set('aiFlaggedOnly', '1');
       const res = await apiRequest<{ reports: Report[] }>(`/reports?${qs.toString()}`);
       setReports(res.reports);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Không thể tải danh sách phản ánh.');
     } finally {
       setLoading(false);
     }
@@ -127,7 +147,32 @@ export function DashboardPage({
 
   useEffect(() => {
     load();
-  }, [refreshKey, status, categoryId, areaId, onlyMine, overdueOnly, aiFlaggedOnly, isMockMode, user.role]);
+  }, [
+    refreshKey,
+    status,
+    categoryId,
+    areaId,
+    fromDate,
+    toDate,
+    onlyMine,
+    overdueOnly,
+    aiFlaggedOnly,
+    isMockMode,
+    user.role,
+    mockReports,
+  ]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setStatus(presetStatus ?? '');
+    setCategoryId('');
+    setAreaId('');
+    setFromDate('');
+    setToDate('');
+    setOnlyMine(presetOnlyMine ?? (user.role === 'CITIZEN' || user.role === 'OFFICER'));
+    setOverdueOnly(presetOverdue ?? false);
+    setAiFlaggedOnly(presetAiFlagged ?? false);
+  };
 
   const counts = {
     total: reports.length,
@@ -252,6 +297,25 @@ export function DashboardPage({
               ))}
           </select>
 
+          <input
+            type="date"
+            className="input"
+            style={{ width: 'auto', flex: '1 1 135px', maxWidth: 165 }}
+            value={fromDate}
+            onChange={(e) => setFromDate(e.target.value)}
+            title="Từ ngày"
+            aria-label="Từ ngày"
+          />
+          <input
+            type="date"
+            className="input"
+            style={{ width: 'auto', flex: '1 1 135px', maxWidth: 165 }}
+            value={toDate}
+            onChange={(e) => setToDate(e.target.value)}
+            title="Đến ngày"
+            aria-label="Đến ngày"
+          />
+
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.85rem' }}>
             <input
               type="checkbox"
@@ -280,8 +344,18 @@ export function DashboardPage({
               AI gắn cờ
             </label>
           )}
+
+          <button type="button" className="btn btn-sm" onClick={resetFilters} title="Đặt lại bộ lọc">
+            <RotateCcw size={14} /> Đặt lại
+          </button>
         </div>
       </div>
+
+      {error && (
+        <div className="alert alert-danger" style={{ marginBottom: 16 }}>
+          {error}
+        </div>
+      )}
 
       {loading ? (
         <div className="card">Đang tải danh sách phản ánh...</div>

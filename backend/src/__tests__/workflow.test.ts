@@ -278,4 +278,135 @@ describe('CityEye End-to-End API & Business Rules', () => {
     expect(botRes.body.type).toBe('LOOKUP');
     expect(botRes.body.reply).toContain('CE-2026-0001');
   });
+
+  it('supports multi-status & date filters, admin user/category/area validation, and chatbot sensitive privacy', async () => {
+    const adminToken = await loginAs(app, 'admin');
+    const leader1Token = await loginAs(app, 'totruong1');
+    const citizen2Token = await loginAs(app, 'nguoidan2');
+
+    // Multi-status filter returns both HOAN_THANH and DA_DONG
+    const multiRes = await request(app)
+      .get('/api/reports?status=HOAN_THANH,DA_DONG')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(multiRes.status).toBe(200);
+    const statuses = new Set(multiRes.body.reports.map((r: { status: string }) => r.status));
+    expect(statuses.has('HOAN_THANH')).toBe(true);
+    expect(statuses.has('DA_DONG')).toBe(true);
+    expect(statuses.has('MOI_GUI')).toBe(false);
+
+    // Date range filter (future date returns 0)
+    const futureRes = await request(app)
+      .get('/api/reports?fromDate=2099-01-01')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(futureRes.status).toBe(200);
+    expect(futureRes.body.reports.length).toBe(0);
+
+    // Admin resets password & updates area/category; audit log must redact password
+    const resetRes = await request(app)
+      .patch('/api/admin/users/5')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ resetPassword: 'NewPass123!', areaId: 3 });
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.body.user.area_id).toBe(3);
+
+    const logsRes = await request(app)
+      .get('/api/admin/audit-logs')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(logsRes.status).toBe(200);
+    const latestUserLog = logsRes.body.logs.find(
+      (l: { action: string }) => l.action === 'ADMIN_UPDATE_USER',
+    );
+    expect(latestUserLog.details_json).toContain('[REDACTED]');
+    expect(latestUserLog.details_json).not.toContain('NewPass123!');
+
+    // Duplicate category code -> 409
+    const dupCat = await request(app)
+      .post('/api/admin/categories')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'TRAFFIC', name: 'Trùng mã' });
+    expect(dupCat.status).toBe(409);
+
+    // Duplicate area code -> 409
+    const dupArea = await request(app)
+      .post('/api/admin/areas')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ code: 'KP1', name: 'Trùng KP1', type: 'QUARTER' });
+    expect(dupArea.status).toBe(409);
+
+    // Chatbot sensitive report CE-2026-0007 hidden from other citizen, visible to KP1 leader
+    const botCitizen2 = await request(app)
+      .post('/api/chatbot/ask')
+      .set('Authorization', `Bearer ${citizen2Token}`)
+      .send({ message: 'CE-2026-0007' });
+    expect(botCitizen2.status).toBe(200);
+    expect(botCitizen2.body.reply).toContain('nhạy cảm');
+    expect(botCitizen2.body.reportSummary).toBeUndefined();
+
+    const botLeader1 = await request(app)
+      .post('/api/chatbot/ask')
+      .set('Authorization', `Bearer ${leader1Token}`)
+      .send({ message: 'CE-2026-0007' });
+    expect(botLeader1.status).toBe(200);
+    expect(botLeader1.body.reportSummary.code).toBe('CE-2026-0007');
+  });
+
+  it('handles register, profile update, change-password, and rejects invalid/expired tokens with 401', async () => {
+    // Register a new Citizen account
+    const regRes = await request(app).post('/api/auth/register').send({
+      username: 'nguoidan_moi',
+      email: 'moi@cityeye.local',
+      password: 'Password123!',
+      fullName: 'Lê Thị Mới',
+      phone: '0909888777',
+      areaId: 2,
+    });
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.token).toBeTruthy();
+    expect(regRes.body.user.area_name).toBe('Khu phố 1');
+
+    const token = regRes.body.token as string;
+
+    // Fetch /me
+    const meRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`);
+    expect(meRes.status).toBe(200);
+    expect(meRes.body.user.username).toBe('nguoidan_moi');
+
+    // Update profile
+    const patchRes = await request(app)
+      .patch('/api/auth/me')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ fullName: 'Lê Thị Mới (Đã sửa)', phone: '0911222333', areaId: 3 });
+    expect(patchRes.status).toBe(200);
+    expect(patchRes.body.user.full_name).toBe('Lê Thị Mới (Đã sửa)');
+    expect(patchRes.body.user.area_name).toBe('Khu phố 2');
+
+    // Change password
+    const badChange = await request(app)
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ oldPassword: 'WrongPassword!', newPassword: 'NewPassword999!' });
+    expect(badChange.status).toBe(400);
+
+    const okChange = await request(app)
+      .post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ oldPassword: 'Password123!', newPassword: 'NewPassword999!' });
+    expect(okChange.status).toBe(200);
+
+    // Login with new password
+    const relogin = await request(app).post('/api/auth/login').send({
+      identifier: 'nguoidan_moi',
+      password: 'NewPassword999!',
+    });
+    expect(relogin.status).toBe(200);
+    expect(relogin.body.user.area_name).toBe('Khu phố 2');
+
+    // Invalid/expired token returns 401
+    const unauthRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', 'Bearer invalid.expired.token');
+    expect(unauthRes.status).toBe(401);
+  });
 });

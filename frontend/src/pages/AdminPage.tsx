@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Play, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Play, Plus, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import {
   MOCK_ADMIN_CONFIGS,
@@ -60,6 +60,8 @@ export function AdminPage({
   const [faqs, setFaqs] = useState<FaqItem[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [userFilterStatus, setUserFilterStatus] = useState<string>('');
+  const [userSearch, setUserSearch] = useState('');
 
   // Forms
   const [newUser, setNewUser] = useState({
@@ -67,6 +69,7 @@ export function AdminPage({
     email: '',
     password: 'Password123!',
     fullName: '',
+    phone: '',
     role: 'OFFICER' as Role,
     areaId: 2,
     categoryId: 1,
@@ -137,36 +140,59 @@ export function AdminPage({
           username: newUser.username,
           email: newUser.email,
           full_name: newUser.fullName,
-          phone: null,
+          phone: newUser.phone || null,
           role: newUser.role,
           area_id: newUser.areaId,
-          category_id: newUser.categoryId,
+          category_id: newUser.role === 'OFFICER' ? newUser.categoryId : null,
           is_super_admin: 0,
           status: 'ACTIVE',
           area_name: areas.find((a) => a.id === newUser.areaId)?.name ?? null,
-          category_name: categories.find((c) => c.id === newUser.categoryId)?.name ?? null,
+          category_name:
+            newUser.role === 'OFFICER'
+              ? categories.find((c) => c.id === newUser.categoryId)?.name ?? null
+              : null,
         },
         ...prev,
       ]);
-      setNewUser({ ...newUser, username: '', email: '', fullName: '' });
+      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '' });
       flash('Đã tạo tài khoản mẫu (chế độ dữ liệu giả).', false);
       return;
     }
     try {
-      await apiRequest('/admin/users', { method: 'POST', body: JSON.stringify(newUser) });
-      setNewUser({ ...newUser, username: '', email: '', fullName: '' });
+      await apiRequest('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...newUser,
+          categoryId: newUser.role === 'OFFICER' ? newUser.categoryId : null,
+        }),
+      });
+      setNewUser({ ...newUser, username: '', email: '', fullName: '', phone: '' });
       flash('Đã tạo tài khoản mới.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Lỗi tạo tài khoản');
     }
   };
 
-  const updateUserField = async (id: number, payload: Record<string, unknown>) => {
+  const updateUserField = async (id: number, payload: Record<string, unknown>, customMsg?: string) => {
     if (isMockMode) {
       setUsers((prev) =>
-        prev.map((u) => (u.id === id ? ({ ...u, ...payload } as User) : u)),
+        prev.map((u) => {
+          if (u.id !== id) return u;
+          const next = { ...u, ...payload } as User;
+          if ('areaId' in payload) {
+            const aid = payload.areaId ? Number(payload.areaId) : null;
+            next.area_id = aid;
+            next.area_name = aid ? areas.find((a) => a.id === aid)?.name ?? null : null;
+          }
+          if ('categoryId' in payload) {
+            const cid = payload.categoryId ? Number(payload.categoryId) : null;
+            next.category_id = cid;
+            next.category_name = cid ? categories.find((c) => c.id === cid)?.name ?? null : null;
+          }
+          return next;
+        }),
       );
-      flash('Đã cập nhật tài khoản (chế độ dữ liệu giả).', false);
+      flash(customMsg ?? 'Đã cập nhật tài khoản (chế độ dữ liệu giả).', false);
       return;
     }
     try {
@@ -174,10 +200,27 @@ export function AdminPage({
         method: 'PATCH',
         body: JSON.stringify(payload),
       });
-      flash('Đã cập nhật tài khoản.');
+      flash(customMsg ?? 'Đã cập nhật tài khoản.');
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Lỗi cập nhật');
+      setErr(e instanceof Error ? e.message : 'Lỗi cập nhật tài khoản');
     }
+  };
+
+  const handleResetPassword = async (u: User) => {
+    const nextPass = window.prompt(
+      `Nhập mật khẩu mới (>= 6 ký tự) cho tài khoản @${u.username}:`,
+      'Password123!',
+    );
+    if (!nextPass) return;
+    if (nextPass.trim().length < 6) {
+      setErr('Mật khẩu đặt lại phải có ít nhất 6 ký tự.');
+      return;
+    }
+    await updateUserField(
+      u.id,
+      { resetPassword: nextPass.trim() },
+      `Đã đặt lại mật khẩu cho @${u.username}.`,
+    );
   };
 
   const createCategory = async (e: FormEvent) => {
@@ -187,8 +230,8 @@ export function AdminPage({
         ...prev,
         {
           id: Date.now(),
-          code: newCat.code,
-          name: newCat.name,
+          code: newCat.code.trim().toUpperCase(),
+          name: newCat.name.trim(),
           description: '',
           sla_days: newCat.slaDays,
           is_sensitive: newCat.isSensitive ? 1 : 0,
@@ -211,14 +254,31 @@ export function AdminPage({
 
   const updateCategory = async (id: number, payload: Record<string, unknown>) => {
     if (isMockMode) {
+      setCategories((prev) =>
+        prev.map((c) => {
+          if (c.id !== id) return c;
+          return {
+            ...c,
+            sla_days: typeof payload.slaDays === 'number' ? payload.slaDays : c.sla_days,
+            is_sensitive:
+              typeof payload.isSensitive === 'boolean' ? (payload.isSensitive ? 1 : 0) : c.is_sensitive,
+            is_active:
+              typeof payload.isActive === 'boolean' ? (payload.isActive ? 1 : 0) : c.is_active,
+          };
+        }),
+      );
       flash('Đã cập nhật lĩnh vực (chế độ dữ liệu giả).', false);
       return;
     }
-    await apiRequest(`/admin/categories/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
-    flash('Đã cập nhật lĩnh vực.');
+    try {
+      await apiRequest(`/admin/categories/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      flash('Đã cập nhật lĩnh vực.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi cập nhật lĩnh vực');
+    }
   };
 
   const createArea = async (e: FormEvent) => {
@@ -228,8 +288,8 @@ export function AdminPage({
         ...prev,
         {
           id: Date.now(),
-          code: newArea.code,
-          name: newArea.name,
+          code: newArea.code.trim().toUpperCase(),
+          name: newArea.name.trim(),
           type: newArea.type,
           parent_id: 1,
           center_lat: 10.777,
@@ -240,9 +300,13 @@ export function AdminPage({
       flash('Đã thêm khu vực (chế độ dữ liệu giả).', false);
       return;
     }
-    await apiRequest('/admin/areas', { method: 'POST', body: JSON.stringify(newArea) });
-    setNewArea({ code: '', name: '', type: 'QUARTER' });
-    flash('Đã thêm khu vực.');
+    try {
+      await apiRequest('/admin/areas', { method: 'POST', body: JSON.stringify(newArea) });
+      setNewArea({ code: '', name: '', type: 'QUARTER' });
+      flash('Đã thêm khu vực.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi thêm khu vực');
+    }
   };
 
   const saveConfigs = async () => {
@@ -250,10 +314,14 @@ export function AdminPage({
       flash('Đã lưu cấu hình (chế độ dữ liệu giả).', false);
       return;
     }
-    const updates: Record<string, string> = {};
-    for (const c of configs) updates[c.key] = c.value;
-    await apiRequest('/admin/configs', { method: 'PATCH', body: JSON.stringify({ updates }) });
-    flash('Đã lưu cấu hình hệ thống.');
+    try {
+      const updates: Record<string, string> = {};
+      for (const c of configs) updates[c.key] = c.value;
+      await apiRequest('/admin/configs', { method: 'PATCH', body: JSON.stringify({ updates }) });
+      flash('Đã lưu cấu hình hệ thống.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi lưu cấu hình');
+    }
   };
 
   const runAutoClose = async () => {
@@ -261,10 +329,14 @@ export function AdminPage({
       flash('Mô phỏng tác vụ tự đóng: 0 phản ánh quá hạn xác nhận.', false);
       return;
     }
-    const res = await apiRequest<{ closedCount: number }>('/admin/run-auto-close', {
-      method: 'POST',
-    });
-    flash(`Đã chạy tác vụ tự đóng: ${res.closedCount} phản ánh được đóng.`);
+    try {
+      const res = await apiRequest<{ closedCount: number }>('/admin/run-auto-close', {
+        method: 'POST',
+      });
+      flash(`Đã chạy tác vụ tự đóng: ${res.closedCount} phản ánh được đóng.`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi chạy tự đóng');
+    }
   };
 
   const addFaq = async (e: FormEvent) => {
@@ -275,9 +347,13 @@ export function AdminPage({
       flash('Đã thêm FAQ (chế độ dữ liệu giả).', false);
       return;
     }
-    await apiRequest('/admin/chatbot-faqs', { method: 'POST', body: JSON.stringify(newFaq) });
-    setNewFaq({ keywords: '', question: '', answer: '' });
-    flash('Đã thêm câu hỏi mẫu cho chatbot.');
+    try {
+      await apiRequest('/admin/chatbot-faqs', { method: 'POST', body: JSON.stringify(newFaq) });
+      setNewFaq({ keywords: '', question: '', answer: '' });
+      flash('Đã thêm câu hỏi mẫu cho chatbot.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi thêm FAQ');
+    }
   };
 
   const deleteFaq = async (id: number) => {
@@ -286,9 +362,26 @@ export function AdminPage({
       flash('Đã xóa FAQ (chế độ dữ liệu giả).', false);
       return;
     }
-    await apiRequest(`/admin/chatbot-faqs/${id}`, { method: 'DELETE' });
-    flash('Đã xóa FAQ.');
+    try {
+      await apiRequest(`/admin/chatbot-faqs/${id}`, { method: 'DELETE' });
+      flash('Đã xóa FAQ.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Lỗi xóa FAQ');
+    }
   };
+
+  const filteredUsers = users.filter((u) => {
+    if (userFilterStatus && u.status !== userFilterStatus) return false;
+    if (userSearch.trim()) {
+      const q = userSearch.trim().toLowerCase();
+      return (
+        u.username.toLowerCase().includes(q) ||
+        u.full_name.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
@@ -361,7 +454,24 @@ export function AdminPage({
                 <option value="ADMIN">Admin</option>
               </select>
             </div>
-            <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 10, marginTop: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="input"
+                style={{ width: 'auto', minWidth: 140 }}
+                placeholder="SĐT (tùy chọn)"
+                value={newUser.phone}
+                onChange={(e) => setNewUser({ ...newUser, phone: e.target.value })}
+              />
+              <input
+                className="input"
+                style={{ width: 'auto', minWidth: 150 }}
+                type="password"
+                minLength={6}
+                required
+                placeholder="Mật khẩu (>=6)"
+                value={newUser.password}
+                onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+              />
               <select
                 className="select"
                 style={{ width: 'auto' }}
@@ -374,98 +484,179 @@ export function AdminPage({
                   </option>
                 ))}
               </select>
-              <select
-                className="select"
-                style={{ width: 'auto' }}
-                value={newUser.categoryId}
-                onChange={(e) => setNewUser({ ...newUser, categoryId: Number(e.target.value) })}
-              >
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    Lĩnh vực: {c.name}
-                  </option>
-                ))}
-              </select>
+              {newUser.role === 'OFFICER' && (
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={newUser.categoryId}
+                  onChange={(e) => setNewUser({ ...newUser, categoryId: Number(e.target.value) })}
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      Lĩnh vực: {c.name}
+                    </option>
+                  ))}
+                </select>
+              )}
               <button className="btn btn-primary btn-sm" type="submit">
                 <Plus size={14} /> Tạo tài khoản
               </button>
             </div>
           </form>
 
-          <div className="card table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Username</th>
-                  <th>Họ tên</th>
-                  <th>Vai trò</th>
-                  <th>Khu vực</th>
-                  <th>Lĩnh vực</th>
-                  <th>Trạng thái</th>
-                  <th>Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <strong>@{u.username}</strong>
-                      {u.is_super_admin === 1 && (
-                        <span className="badge" style={{ marginLeft: 6, background: '#fee2e2', color: '#991b1b' }}>
-                          Super
-                        </span>
-                      )}
-                    </td>
-                    <td>{u.full_name}</td>
-                    <td>
-                      <select
-                        className="select"
-                        value={u.role}
-                        onChange={(e) => updateUserField(u.id, { role: e.target.value })}
-                      >
-                        <option value="CITIZEN">CITIZEN</option>
-                        <option value="LEADER">LEADER</option>
-                        <option value="OFFICER">OFFICER</option>
-                        <option value="SUPERVISOR">SUPERVISOR</option>
-                        <option value="ADMIN">ADMIN</option>
-                      </select>
-                    </td>
-                    <td>{u.area_name ?? '—'}</td>
-                    <td>{u.category_name ?? '—'}</td>
-                    <td>
-                      <span
-                        className="badge"
-                        style={{
-                          background: u.status === 'ACTIVE' ? '#dcfce7' : '#fee2e2',
-                          color: u.status === 'ACTIVE' ? '#15803d' : '#b91c1c',
-                        }}
-                      >
-                        {u.status}
-                      </span>
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        {u.status !== 'ACTIVE' ? (
-                          <button
-                            className="btn btn-sm btn-success"
-                            onClick={() => updateUserField(u.id, { status: 'ACTIVE' })}
-                          >
-                            Kích hoạt
-                          </button>
-                        ) : (
-                          <button
-                            className="btn btn-sm btn-danger"
-                            onClick={() => updateUserField(u.id, { status: 'LOCKED' })}
-                          >
-                            Khóa
-                          </button>
-                        )}
-                      </div>
-                    </td>
+          <div className="card">
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12, alignItems: 'center' }}>
+              <input
+                className="input"
+                style={{ flex: '1 1 200px', maxWidth: 280 }}
+                placeholder="Tìm username, họ tên, email..."
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+              />
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={userFilterStatus}
+                onChange={(e) => setUserFilterStatus(e.target.value)}
+              >
+                <option value="">Mọi trạng thái</option>
+                <option value="ACTIVE">ACTIVE (Đang hoạt động)</option>
+                <option value="PENDING">PENDING (Chờ duyệt)</option>
+                <option value="LOCKED">LOCKED (Đã khóa)</option>
+              </select>
+            </div>
+
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Username</th>
+                    <th>Họ tên</th>
+                    <th>Vai trò</th>
+                    <th>Khu vực</th>
+                    <th>Lĩnh vực (Cán bộ)</th>
+                    <th>Trạng thái</th>
+                    <th>Thao tác</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {filteredUsers.map((u) => (
+                    <tr key={u.id}>
+                      <td>
+                        <strong>@{u.username}</strong>
+                        {u.is_super_admin === 1 && (
+                          <span className="badge" style={{ marginLeft: 6, background: '#fee2e2', color: '#991b1b' }}>
+                            Super
+                          </span>
+                        )}
+                      </td>
+                      <td>{u.full_name}</td>
+                      <td>
+                        <select
+                          className="select"
+                          style={{ minWidth: 120 }}
+                          value={u.role}
+                          onChange={(e) => updateUserField(u.id, { role: e.target.value })}
+                        >
+                          <option value="CITIZEN">CITIZEN</option>
+                          <option value="LEADER">LEADER</option>
+                          <option value="OFFICER">OFFICER</option>
+                          <option value="SUPERVISOR">SUPERVISOR</option>
+                          <option value="ADMIN">ADMIN</option>
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          className="select"
+                          style={{ minWidth: 130 }}
+                          value={u.area_id ?? ''}
+                          onChange={(e) =>
+                            updateUserField(u.id, {
+                              areaId: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                        >
+                          <option value="">— Chưa gán —</option>
+                          {areas.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          className="select"
+                          style={{ minWidth: 140 }}
+                          value={u.category_id ?? ''}
+                          disabled={u.role !== 'OFFICER'}
+                          onChange={(e) =>
+                            updateUserField(u.id, {
+                              categoryId: e.target.value ? Number(e.target.value) : null,
+                            })
+                          }
+                        >
+                          <option value="">—</option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <span
+                          className="badge"
+                          style={{
+                            background:
+                              u.status === 'ACTIVE'
+                                ? '#dcfce7'
+                                : u.status === 'PENDING'
+                                  ? '#fef3c7'
+                                  : '#fee2e2',
+                            color:
+                              u.status === 'ACTIVE'
+                                ? '#15803d'
+                                : u.status === 'PENDING'
+                                  ? '#b45309'
+                                  : '#b91c1c',
+                          }}
+                        >
+                          {u.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {u.status !== 'ACTIVE' ? (
+                            <button
+                              className="btn btn-sm btn-success"
+                              onClick={() => updateUserField(u.id, { status: 'ACTIVE' })}
+                            >
+                              {u.status === 'PENDING' ? 'Duyệt' : 'Kích hoạt'}
+                            </button>
+                          ) : (
+                            <button
+                              className="btn btn-sm btn-danger"
+                              onClick={() => updateUserField(u.id, { status: 'LOCKED' })}
+                            >
+                              Khóa
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => handleResetPassword(u)}
+                            title="Đặt lại mật khẩu"
+                          >
+                            <KeyRound size={13} /> Mật khẩu
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -528,14 +719,18 @@ export function AdminPage({
                     <td>{c.name}</td>
                     <td>
                       <input
+                        key={`${c.id}-${c.sla_days}`}
                         className="input"
                         style={{ width: 80 }}
                         type="number"
                         min={1}
                         defaultValue={c.sla_days}
-                        onBlur={(e) =>
-                          updateCategory(c.id, { slaDays: Number(e.target.value) })
-                        }
+                        onBlur={(e) => {
+                          const nextVal = Number(e.target.value);
+                          if (nextVal > 0 && nextVal !== c.sla_days) {
+                            updateCategory(c.id, { slaDays: nextVal });
+                          }
+                        }}
                       />
                     </td>
                     <td>

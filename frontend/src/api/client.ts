@@ -1,15 +1,55 @@
 import axios, { AxiosError } from 'axios';
+import type { Role } from '../types';
+
+const TOKEN_KEY = 'cityeye_token';
+export const UNAUTHORIZED_EVENT = 'cityeye:unauthorized';
+const VALID_ROLES: Role[] = ['CITIZEN', 'LEADER', 'OFFICER', 'SUPERVISOR', 'ADMIN'];
 
 export function getStoredToken(): string | null {
-  return localStorage.getItem('cityeye_token');
+  return localStorage.getItem(TOKEN_KEY);
 }
 
 export function setStoredToken(token: string | null): void {
   if (token) {
-    localStorage.setItem('cityeye_token', token);
+    localStorage.setItem(TOKEN_KEY, token);
   } else {
-    localStorage.removeItem('cityeye_token');
+    localStorage.removeItem(TOKEN_KEY);
   }
+}
+
+function decodeJwtPayload(token: string): { exp?: number; role?: string; sub?: number } | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    return JSON.parse(atob(padded)) as { exp?: number; role?: string; sub?: number };
+  } catch {
+    return null;
+  }
+}
+
+export function getTokenExpirationMs(token: string): number | null {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number') return null;
+  return payload.exp * 1000;
+}
+
+export function getTokenRole(token: string): Role | null {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.role !== 'string') return null;
+  return VALID_ROLES.includes(payload.role as Role) ? (payload.role as Role) : null;
+}
+
+export function isTokenExpired(token: string): boolean {
+  const expMs = getTokenExpirationMs(token);
+  if (expMs === null) return true;
+  return expMs <= Date.now();
+}
+
+export function notifyUnauthorized(reason?: string): void {
+  setStoredToken(null);
+  window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT, { detail: { reason } }));
 }
 
 export const apiClient = axios.create({
@@ -22,10 +62,31 @@ export const apiClient = axios.create({
 apiClient.interceptors.request.use((config) => {
   const token = getStoredToken();
   if (token) {
+    if (isTokenExpired(token)) {
+      notifyUnauthorized('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.');
+      return Promise.reject(new Error('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.'));
+    }
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError<{ error?: string }>) => {
+    const status = error.response?.status;
+    const url = error.config?.url ?? '';
+    const isAuthAttempt = url.includes('/auth/login') || url.includes('/auth/register');
+
+    if (status === 401 && !isAuthAttempt && getStoredToken()) {
+      const msg =
+        error.response?.data?.error ||
+        'Phiên đăng nhập đã hết hạn hoặc không hợp lệ, vui lòng đăng nhập lại.';
+      notifyUnauthorized(msg);
+    }
+    return Promise.reject(error);
+  },
+);
 
 export async function apiRequest<T>(
   path: string,
