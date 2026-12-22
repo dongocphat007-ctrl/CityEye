@@ -23,6 +23,68 @@ export interface User {
   status: 'ACTIVE' | 'LOCKED' | 'PENDING';
   area_name?: string | null;
   category_name?: string | null;
+  reputation_score?: number;
+  telegram_chat_id?: string | null;
+}
+
+export interface ReputationLogItem {
+  id: number;
+  report_id: number | null;
+  report_code?: string | null;
+  delta: number;
+  reason: string;
+  created_at: string;
+}
+
+export interface ReputationData {
+  score: number;
+  tier: string;
+  logs: ReputationLogItem[];
+}
+
+export interface TelegramLogItem {
+  id: number;
+  report_id: number | null;
+  chat_id: string;
+  message: string;
+  status: string;
+  created_at: string;
+}
+
+export interface PublicAnalytics {
+  totalPublicReports: number;
+  totalResolved: number;
+  resolutionRate: number;
+  avgResolutionHours: number;
+  avgRating: number;
+  ratingCount: number;
+  byStatus: Record<ReportStatus, number>;
+  byCategory: { name: string; color: string; count: number }[];
+  byArea: {
+    name: string;
+    count: number;
+    resolved: number;
+    resolutionRate: number;
+    avgRating: number | null;
+  }[];
+  byMonth: { month: string; count: number }[];
+  privacyNote: string;
+}
+
+export interface AiWeeklySummary {
+  areaName: string;
+  periodDays: number;
+  generatedAt: string;
+  metrics: {
+    total: number;
+    completed: number;
+    pending: number;
+    overdue: number;
+    flagged: number;
+  };
+  topCategories: { name: string; count: number }[];
+  summaryText: string;
+  recommendations: string[];
 }
 
 export interface Category {
@@ -142,7 +204,16 @@ export interface AnalyticsSummary {
   byCategory: { name: string; color: string; count: number }[];
   byArea: { name: string; count: number; completed: number }[];
   byMonth: { month: string; count: number }[];
-  officerStats: { officerName: string; handled: number; avgRating: number | null }[];
+  byHour?: { hour: number; count: number }[];
+  bySeason?: { season: string; count: number }[];
+  officerStats: {
+    officerName: string;
+    handled: number;
+    completed?: number;
+    onTime?: number;
+    onTimeRate?: number | null;
+    avgRating: number | null;
+  }[];
   overdueReports: Report[];
   heatmapPoints: {
     id: number;

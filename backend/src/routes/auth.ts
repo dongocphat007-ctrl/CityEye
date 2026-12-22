@@ -106,7 +106,8 @@ export function createAuthRouter(db: DatabaseSync): Router {
     const row = db
       .prepare(
         `SELECT u.id, u.username, u.email, u.password_hash, u.full_name, u.phone, u.role, u.area_id,
-                u.category_id, u.is_super_admin, u.status, a.name AS area_name, c.name AS category_name
+                u.category_id, u.is_super_admin, u.status, u.reputation_score, u.telegram_chat_id,
+                a.name AS area_name, c.name AS category_name
          FROM users u
          LEFT JOIN areas a ON a.id = u.area_id
          LEFT JOIN categories c ON c.id = u.category_id
@@ -211,6 +212,93 @@ export function createAuthRouter(db: DatabaseSync): Router {
       ipAddress: req.ip,
     });
     res.json({ message: 'Đổi mật khẩu thành công.' });
+  });
+
+  // [T10.5] Reputation score & history for current user
+  router.get('/me/reputation', requireAuth, (req: AuthedRequest, res) => {
+    const userRow = db
+      .prepare('SELECT reputation_score FROM users WHERE id = ?')
+      .get(req.user!.id) as { reputation_score: number } | undefined;
+    const logs = db
+      .prepare(
+        `SELECT l.id, l.report_id, r.code AS report_code, l.delta, l.reason, l.created_at
+         FROM reputation_logs l
+         LEFT JOIN reports r ON r.id = l.report_id
+         WHERE l.user_id = ?
+         ORDER BY l.created_at DESC, l.id DESC
+         LIMIT 50`,
+      )
+      .all(req.user!.id);
+    const score = userRow?.reputation_score ?? 100;
+    const tier =
+      score >= 150
+        ? 'Công dân gương mẫu'
+        : score >= 120
+          ? 'Uy tín cao'
+          : score >= 80
+            ? 'Bình thường'
+            : 'Cần theo dõi';
+    res.json({ score, tier, logs });
+  });
+
+  // [T10.3] Generate Telegram link code & link Telegram chat ID
+  router.post('/me/telegram/link-code', requireAuth, (req: AuthedRequest, res) => {
+    const code = `CE${String(Math.floor(100000 + Math.random() * 900000))}`;
+    db.prepare('UPDATE users SET telegram_link_code = ?, updated_at = ? WHERE id = ?').run(
+      code,
+      new Date().toISOString(),
+      req.user!.id,
+    );
+    res.json({
+      linkCode: code,
+      instruction: `Gửi lệnh /link ${code} tới bot @CityEyeVNBot trên Telegram để nhận thông báo đẩy.`,
+    });
+  });
+
+  router.post('/me/telegram/link', requireAuth, (req: AuthedRequest, res) => {
+    const { chatId } = req.body ?? {};
+    const cleanChatId =
+      typeof chatId === 'string' && chatId.trim().length >= 3
+        ? chatId.trim()
+        : `tg_${req.user!.username}`;
+    const now = new Date().toISOString();
+    db.prepare(
+      'UPDATE users SET telegram_chat_id = ?, telegram_link_code = NULL, updated_at = ? WHERE id = ?',
+    ).run(cleanChatId, now, req.user!.id);
+    db.prepare(
+      `INSERT INTO telegram_logs (user_id, report_id, chat_id, message, status, created_at)
+       VALUES (?, NULL, ?, ?, 'SENT', ?)`,
+    ).run(
+      req.user!.id,
+      cleanChatId,
+      `[CityEye] Liên kết Telegram thành công cho tài khoản @${req.user!.username}. Bạn sẽ nhận thông báo khi phản ánh đổi trạng thái.`,
+      now,
+    );
+    res.json({
+      ok: true,
+      telegramChatId: cleanChatId,
+      message: 'Đã liên kết Telegram để nhận thông báo đẩy.',
+    });
+  });
+
+  router.delete('/me/telegram/link', requireAuth, (req: AuthedRequest, res) => {
+    db.prepare(
+      'UPDATE users SET telegram_chat_id = NULL, telegram_link_code = NULL, updated_at = ? WHERE id = ?',
+    ).run(new Date().toISOString(), req.user!.id);
+    res.json({ ok: true, message: 'Đã hủy liên kết Telegram.' });
+  });
+
+  router.get('/me/telegram/logs', requireAuth, (req: AuthedRequest, res) => {
+    const logs = db
+      .prepare(
+        `SELECT id, report_id, chat_id, message, status, created_at
+         FROM telegram_logs
+         WHERE user_id = ?
+         ORDER BY created_at DESC, id DESC
+         LIMIT 30`,
+      )
+      .all(req.user!.id);
+    res.json({ logs });
   });
 
   return router;

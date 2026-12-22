@@ -91,7 +91,8 @@ function loadUserFromToken(db: DatabaseSync, req: Request): AuthUser | null {
   const row = db
     .prepare(
       `SELECT u.id, u.username, u.email, u.full_name, u.phone, u.role, u.area_id, u.category_id,
-              u.is_super_admin, u.status, a.name AS area_name, c.name AS category_name
+              u.is_super_admin, u.status, u.reputation_score, u.telegram_chat_id,
+              a.name AS area_name, c.name AS category_name
        FROM users u
        LEFT JOIN areas a ON a.id = u.area_id
        LEFT JOIN categories c ON c.id = u.category_id

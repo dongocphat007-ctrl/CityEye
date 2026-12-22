@@ -30,6 +30,7 @@ import type { Area, Category, Report, ReportHistory, Role, User } from './types'
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PublicMapPage } from './pages/PublicMapPage';
+import { PublicStatsPage } from './pages/PublicStatsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AdminPage } from './pages/AdminPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -602,6 +603,8 @@ export function App() {
               <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['LEADER']}>
                 <AnalyticsPage
                   user={user!}
+                  categories={categories}
+                  areas={areas}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}
@@ -698,6 +701,8 @@ export function App() {
               <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['SUPERVISOR']}>
                 <AnalyticsPage
                   user={user!}
+                  categories={categories}
+                  areas={areas}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}
@@ -707,6 +712,12 @@ export function App() {
             }
           />
 
+          {/* Public Stats (No login required) */}
+          <Route
+            path="/public-stats"
+            element={<PublicStatsPage isMockMode={isMockMode} mockReports={allReports} />}
+          />
+
           {/* Admin Routes */}
           <Route
             path="/admin/analytics"
@@ -714,6 +725,8 @@ export function App() {
               <RequireRole user={user} effectiveRole={effectiveRole} allowedRoles={['ADMIN']}>
                 <AnalyticsPage
                   user={user!}
+                  categories={categories}
+                  areas={areas}
                   refreshKey={refreshKey}
                   isMockMode={isMockMode}
                   mockReports={allReports}

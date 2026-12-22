@@ -10,6 +10,7 @@ export function createNotification(
     type?: string;
   },
 ): void {
+  const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO notifications (user_id, report_id, title, message, type, is_read, created_at)
      VALUES (?, ?, ?, ?, ?, 0, ?)`,
@@ -19,8 +20,29 @@ export function createNotification(
     params.title,
     params.message,
     params.type ?? 'INFO',
-    new Date().toISOString(),
+    now,
   );
+
+  // [T10.3] Mirror notification to Telegram delivery log when user linked Telegram chat ID
+  try {
+    const user = db
+      .prepare('SELECT telegram_chat_id FROM users WHERE id = ?')
+      .get(params.userId) as { telegram_chat_id: string | null } | undefined;
+    if (user?.telegram_chat_id) {
+      db.prepare(
+        `INSERT INTO telegram_logs (user_id, report_id, chat_id, message, status, created_at)
+         VALUES (?, ?, ?, ?, 'SENT', ?)`,
+      ).run(
+        params.userId,
+        params.reportId ?? null,
+        user.telegram_chat_id,
+        `[CityEye] ${params.title}\n${params.message}`,
+        now,
+      );
+    }
+  } catch {
+    // Graceful fallback if table not yet migrated
+  }
 }
 
 export function notifyRoleUsers(

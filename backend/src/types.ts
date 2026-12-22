@@ -30,6 +30,8 @@ export interface AuthUser {
   category_id: number | null;
   is_super_admin: number;
   status: UserStatus;
+  reputation_score?: number;
+  telegram_chat_id?: string | null;
 }
 
 export interface CategoryRow {

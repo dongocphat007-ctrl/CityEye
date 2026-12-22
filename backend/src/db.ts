@@ -184,10 +184,260 @@ export function createDatabase(dbPath?: string): DatabaseSyncType {
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS reputation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      report_id INTEGER REFERENCES reports(id) ON DELETE SET NULL,
+      delta INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_reputation_user ON reputation_logs(user_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS telegram_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      report_id INTEGER REFERENCES reports(id) ON DELETE SET NULL,
+      chat_id TEXT NOT NULL,
+      message TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'SENT',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_telegram_logs_user ON telegram_logs(user_id, created_at);
   `);
 
+  // Safe incremental column migrations for existing SQLite databases
+  const safeAlter = (sql: string) => {
+    try {
+      db.exec(sql);
+    } catch {
+      // Column already exists
+    }
+  };
+  safeAlter('ALTER TABLE users ADD COLUMN reputation_score INTEGER NOT NULL DEFAULT 100;');
+  safeAlter('ALTER TABLE users ADD COLUMN telegram_chat_id TEXT;');
+  safeAlter('ALTER TABLE users ADD COLUMN telegram_link_code TEXT;');
+
   seedDatabase(db);
+  seedReputationLogsIfEmpty(db);
+  seedHistoricalTrendReportsIfMissing(db);
   return db;
+}
+
+// [T9.3] Seed multi-month historical reports across all 4 seasons & peak hours for trend charts
+function seedHistoricalTrendReportsIfMissing(db: DatabaseSyncType): void {
+  const exists = db
+    .prepare(`SELECT id FROM reports WHERE code = 'CE-2026-0009'`)
+    .get() as { id: number } | undefined;
+  if (exists) return;
+
+  const citizen = db
+    .prepare(`SELECT id FROM users WHERE role = 'CITIZEN' ORDER BY id ASC LIMIT 1`)
+    .get() as { id: number } | undefined;
+  const kp1 = db.prepare(`SELECT id FROM areas WHERE code = 'KP1'`).get() as { id: number } | undefined;
+  const kp2 = db.prepare(`SELECT id FROM areas WHERE code = 'KP2'`).get() as { id: number } | undefined;
+  const catElectric = db.prepare(`SELECT id FROM categories WHERE code = 'ELECTRIC_WATER'`).get() as { id: number } | undefined;
+  const catSanitation = db.prepare(`SELECT id FROM categories WHERE code = 'SANITATION'`).get() as { id: number } | undefined;
+  const catTraffic = db.prepare(`SELECT id FROM categories WHERE code = 'TRAFFIC'`).get() as { id: number } | undefined;
+  const offTraffic = db.prepare(`SELECT id FROM users WHERE username = 'canbo_giaothong'`).get() as { id: number } | undefined;
+  const offElectric = db.prepare(`SELECT id FROM users WHERE username = 'canbo_diennuoc'`).get() as { id: number } | undefined;
+  const offSanitation = db.prepare(`SELECT id FROM users WHERE username = 'canbo_vesinh'`).get() as { id: number } | undefined;
+
+  if (!citizen || !kp1 || !kp2 || !catElectric || !catSanitation || !catTraffic) return;
+
+  const insertReport = db.prepare(
+    `INSERT INTO reports (
+       code, title, description, category_id, area_id, reporter_id, is_anonymous, is_sensitive,
+       status, needs_supplement, close_reason_type, close_reason, merged_into_id, urgency,
+       latitude, longitude, address, before_images_json, before_image_hashes_json,
+       after_images_json, after_latitude, after_longitude, gps_distance_meters,
+       ai_suggested_category_id, ai_confidence, ai_flagged, ai_flag_reason,
+       assigned_officer_id, accepted_at, sla_deadline_at, completed_at, supervisor_approved,
+       closed_at, reopen_count, rating, rating_comment, me_too_count, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, 'DA_DONG', 0, 'NORMAL', 'Đã hoàn tất xử lý đúng hạn.', NULL, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?, 15, ?, 0.9, 0, NULL, ?, ?, ?, ?, 1, ?, 0, ?, 'Xử lý nhanh gọn.', ?, ?, ?)`,
+  );
+
+  const samples = [
+    {
+      code: 'CE-2026-0009',
+      title: 'Đèn chiếu sáng công viên tắt buổi tối',
+      desc: 'Cụm đèn chiếu sáng gần lối đi bộ bị tắt từ 18h.',
+      catId: catElectric.id,
+      areaId: kp1.id,
+      offId: offElectric?.id ?? null,
+      urgency: 'MEDIUM',
+      lat: 10.7791,
+      lng: 106.7019,
+      addr: 'Công viên Chi Lăng, Khu phố 1',
+      img: SAMPLE_IMAGES.lightBefore,
+      created: '2026-02-14T18:30:00.000Z',
+      rating: 5,
+      meToo: 3,
+    },
+    {
+      code: 'CE-2026-0010',
+      title: 'Nắp cống hở trên đường Đồng Khởi',
+      desc: 'Nắp cống ven đường bị xê dịch gây nguy hiểm giờ đi làm.',
+      catId: catTraffic.id,
+      areaId: kp2.id,
+      offId: offTraffic?.id ?? null,
+      urgency: 'HIGH',
+      lat: 10.7756,
+      lng: 106.7041,
+      addr: '88 Đồng Khởi, Khu phố 2',
+      img: SAMPLE_IMAGES.potholeBefore,
+      created: '2026-04-08T07:45:00.000Z',
+      rating: 5,
+      meToo: 4,
+    },
+    {
+      code: 'CE-2026-0011',
+      title: 'Rác cồng kềnh tồn đọng sau mưa đầu mùa',
+      desc: 'Cành cây gãy và rác sinh hoạt dồn ứ tại góc ngã tư.',
+      catId: catSanitation.id,
+      areaId: kp1.id,
+      offId: offSanitation?.id ?? null,
+      urgency: 'MEDIUM',
+      lat: 10.7798,
+      lng: 106.7026,
+      addr: 'Ngã tư Lý Tự Trọng - Pasteur, Khu phố 1',
+      img: SAMPLE_IMAGES.trashBefore,
+      created: '2026-06-19T17:15:00.000Z',
+      rating: 4,
+      meToo: 2,
+    },
+    {
+      code: 'CE-2026-0012',
+      title: 'Rò rỉ van nước góc đường Hàm Nghi',
+      desc: 'Nước chảy tràn vỉa hè liên tục từ sáng sớm.',
+      catId: catElectric.id,
+      areaId: kp2.id,
+      offId: offElectric?.id ?? null,
+      urgency: 'HIGH',
+      lat: 10.7749,
+      lng: 106.7048,
+      addr: '40 Hàm Nghi, Khu phố 2',
+      img: SAMPLE_IMAGES.waterBefore,
+      created: '2026-08-22T08:10:00.000Z',
+      rating: 5,
+      meToo: 3,
+    },
+    {
+      code: 'CE-2026-0013',
+      title: 'Mặt đường bong tróc sau mưa lớn',
+      desc: 'Đoạn nhựa trước ngã ba bị bong tróc nhiều ổ gà nhỏ.',
+      catId: catTraffic.id,
+      areaId: kp1.id,
+      offId: offTraffic?.id ?? null,
+      urgency: 'MEDIUM',
+      lat: 10.7793,
+      lng: 106.7024,
+      addr: '102 Lê Lợi, Khu phố 1',
+      img: SAMPLE_IMAGES.potholeBefore,
+      created: '2026-09-12T17:40:00.000Z',
+      rating: 4,
+      meToo: 5,
+    },
+    {
+      code: 'CE-2026-0014',
+      title: 'Bãi rác tự phát cuối hẻm 18 Nguyễn Huệ',
+      desc: 'Túi rác để sai giờ thu gom gây mùi hôi buổi trưa.',
+      catId: catSanitation.id,
+      areaId: kp2.id,
+      offId: offSanitation?.id ?? null,
+      urgency: 'LOW',
+      lat: 10.7751,
+      lng: 106.7042,
+      addr: 'Hẻm 18 Nguyễn Huệ, Khu phố 2',
+      img: SAMPLE_IMAGES.trashBefore,
+      created: '2026-10-25T11:20:00.000Z',
+      rating: 5,
+      meToo: 1,
+    },
+    {
+      code: 'CE-2026-0015',
+      title: 'Trụ đèn tín hiệu chập chờn giờ tan tầm',
+      desc: 'Đèn vàng nhấp nháy liên tục lúc 18h làm ùn ứ xe.',
+      catId: catElectric.id,
+      areaId: kp1.id,
+      offId: offElectric?.id ?? null,
+      urgency: 'HIGH',
+      lat: 10.7796,
+      lng: 106.7021,
+      addr: 'Giao lộ Lê Lợi - Pasteur, Khu phố 1',
+      img: SAMPLE_IMAGES.lightBefore,
+      created: '2026-11-16T18:05:00.000Z',
+      rating: 5,
+      meToo: 6,
+    },
+  ];
+
+  for (const s of samples) {
+    const accepted = daysFrom(s.created, 0.25);
+    const sla = daysFrom(accepted, 2);
+    const done = daysFrom(accepted, 1.1);
+    const closed = daysFrom(done, 0.3);
+    insertReport.run(
+      s.code,
+      s.title,
+      s.desc,
+      s.catId,
+      s.areaId,
+      citizen.id,
+      s.urgency,
+      s.lat,
+      s.lng,
+      s.addr,
+      JSON.stringify([s.img]),
+      JSON.stringify([computeImageHash(`${s.code}_${s.img}`)]),
+      JSON.stringify([SAMPLE_IMAGES.potholeAfter]),
+      s.lat + 0.00005,
+      s.lng + 0.00005,
+      s.catId,
+      s.offId,
+      accepted,
+      sla,
+      done,
+      closed,
+      s.rating,
+      s.meToo,
+      s.created,
+      closed,
+    );
+  }
+}
+
+function seedReputationLogsIfEmpty(db: DatabaseSyncType): void {
+  const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM reputation_logs').get() as { cnt: number };
+  if (countRow.cnt > 0) return;
+
+  const citizen = db
+    .prepare(`SELECT id FROM users WHERE role = 'CITIZEN' ORDER BY id ASC LIMIT 1`)
+    .get() as { id: number } | undefined;
+  if (!citizen) return;
+
+  const sampleReport = db
+    .prepare(`SELECT id, code FROM reports WHERE reporter_id = ? ORDER BY id ASC LIMIT 2`)
+    .all(citizen.id) as { id: number; code: string }[];
+
+  const insertRep = db.prepare(
+    `INSERT INTO reputation_logs (user_id, report_id, delta, reason, created_at) VALUES (?, ?, ?, ?, ?)`,
+  );
+  insertRep.run(citizen.id, null, 100, 'Điểm uy tín khởi tạo khi xác thực tài khoản công dân', daysAgo(20));
+  if (sampleReport[0]) {
+    insertRep.run(citizen.id, sampleReport[0].id, 10, `Phản ánh ${sampleReport[0].code} được Tổ trưởng xác minh đúng hiện trường`, daysAgo(12));
+  }
+  if (sampleReport[1]) {
+    insertRep.run(citizen.id, sampleReport[1].id, 15, `Phản ánh ${sampleReport[1].code} được xử lý hoàn tất & đánh giá tích cực`, daysAgo(5));
+  }
+  const total = db
+    .prepare('SELECT COALESCE(SUM(delta), 100) AS total FROM reputation_logs WHERE user_id = ?')
+    .get(citizen.id) as { total: number };
+  db.prepare('UPDATE users SET reputation_score = ? WHERE id = ?').run(total.total, citizen.id);
 }
 
 function daysAgo(days: number): string {

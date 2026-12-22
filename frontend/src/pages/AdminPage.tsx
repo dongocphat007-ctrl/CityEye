@@ -948,19 +948,68 @@ export function AdminPage({
                   <th>Tên</th>
                   <th>Cấp</th>
                   <th>Tọa độ trung tâm</th>
+                  <th>Tổ trưởng phụ trách</th>
                 </tr>
               </thead>
               <tbody>
-                {areas.map((a) => (
-                  <tr key={a.id}>
-                    <td>{a.code}</td>
-                    <td>{a.name}</td>
-                    <td>{a.type}</td>
-                    <td>
-                      {a.center_lat}, {a.center_lng}
-                    </td>
-                  </tr>
-                ))}
+                {areas.map((a) => {
+                  const leaders = users.filter((u) => u.role === 'LEADER');
+                  const assignedLeaders = leaders.filter((u) => u.area_id === a.id);
+                  const currentLeaderId = assignedLeaders[0]?.id ?? '';
+                  return (
+                    <tr key={a.id}>
+                      <td>{a.code}</td>
+                      <td>{a.name}</td>
+                      <td>
+                        {a.type === 'WARD'
+                          ? 'Phường'
+                          : a.type === 'QUARTER'
+                            ? 'Khu phố'
+                            : 'Tổ dân phố'}
+                      </td>
+                      <td>
+                        {a.center_lat}, {a.center_lng}
+                      </td>
+                      <td>
+                        {a.type === 'WARD' ? (
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.84rem' }}>
+                            Cấp phường
+                          </span>
+                        ) : (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                            <select
+                              className="select"
+                              style={{ minWidth: 170 }}
+                              aria-label={`Gán Tổ trưởng cho ${a.name}`}
+                              value={currentLeaderId}
+                              onChange={(e) => {
+                                const nextId = Number(e.target.value);
+                                if (!nextId) return;
+                                updateUserField(
+                                  nextId,
+                                  { areaId: a.id },
+                                  `Đã gán Tổ trưởng phụ trách ${a.name}.`,
+                                );
+                              }}
+                            >
+                              <option value="">-- Chọn Tổ trưởng --</option>
+                              {leaders.map((l) => (
+                                <option key={l.id} value={l.id}>
+                                  {l.full_name} (@{l.username})
+                                </option>
+                              ))}
+                            </select>
+                            {assignedLeaders.length > 1 && (
+                              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)' }}>
+                                +{assignedLeaders.length - 1} Tổ trưởng khác
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

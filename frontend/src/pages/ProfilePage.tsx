@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { KeyRound, Save, ShieldCheck, User as UserIcon } from 'lucide-react';
+import { Award, KeyRound, Save, Send, ShieldCheck, User as UserIcon } from 'lucide-react';
 import { apiRequest } from '../api/client';
-import type { Area, User } from '../types';
+import type { Area, ReputationData, TelegramLogItem, User } from '../types';
 import { roleLabel } from '../components/StatusBadge';
 
 export function ProfilePage({
@@ -25,14 +25,126 @@ export function ProfilePage({
   const [changingPass, setChangingPass] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [reputation, setReputation] = useState<ReputationData | null>(null);
+  const [telegramCode, setTelegramCode] = useState<string | null>(null);
+  const [telegramChatIdInput, setTelegramChatIdInput] = useState(user.telegram_chat_id ?? '');
+  const [telegramLogs, setTelegramLogs] = useState<TelegramLogItem[]>([]);
 
   useEffect(() => {
     setFullName(user.full_name);
     setPhone(user.phone ?? '');
     setAreaId(user.area_id ?? areas[0]?.id ?? 2);
+    setTelegramChatIdInput(user.telegram_chat_id ?? '');
     setMsg(null);
     setErr(null);
-  }, [user.id, user.full_name, user.phone, user.area_id, areas]);
+  }, [user.id, user.full_name, user.phone, user.area_id, user.telegram_chat_id, areas]);
+
+  useEffect(() => {
+    if (isMockMode) {
+      setReputation({
+        score: user.reputation_score ?? 125,
+        tier: 'Uy tín cao',
+        logs: [
+          {
+            id: 1,
+            report_id: null,
+            report_code: null,
+            delta: 100,
+            reason: 'Điểm uy tín khởi tạo khi xác thực tài khoản',
+            created_at: new Date(Date.now() - 14 * 86400000).toISOString(),
+          },
+          {
+            id: 2,
+            report_id: 1,
+            report_code: 'CE-2026-0001',
+            delta: 10,
+            reason: 'Phản ánh được Tổ trưởng xác minh đúng hiện trường',
+            created_at: new Date(Date.now() - 5 * 86400000).toISOString(),
+          },
+          {
+            id: 3,
+            report_id: 4,
+            report_code: 'CE-2026-0004',
+            delta: 15,
+            reason: 'Phản ánh hoàn tất & đánh giá tích cực',
+            created_at: new Date(Date.now() - 2 * 86400000).toISOString(),
+          },
+        ],
+      });
+      return;
+    }
+    apiRequest<ReputationData>('/auth/me/reputation')
+      .then(setReputation)
+      .catch(() => {});
+    apiRequest<{ logs: TelegramLogItem[] }>('/auth/me/telegram/logs')
+      .then((res) => setTelegramLogs(res.logs))
+      .catch(() => {});
+  }, [user.id, isMockMode, user.reputation_score]);
+
+  const generateTelegramCode = async () => {
+    setMsg(null);
+    setErr(null);
+    if (isMockMode) {
+      setTelegramCode('CE123456');
+      setMsg('Đã tạo mã liên kết Telegram mẫu (chế độ dữ liệu giả).');
+      return;
+    }
+    try {
+      const res = await apiRequest<{ linkCode: string; instruction: string }>(
+        '/auth/me/telegram/link-code',
+        { method: 'POST' },
+      );
+      setTelegramCode(res.linkCode);
+      setMsg(res.instruction);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không thể tạo mã Telegram.');
+    }
+  };
+
+  const linkTelegram = async () => {
+    setMsg(null);
+    setErr(null);
+    if (isMockMode) {
+      const chatId = telegramChatIdInput.trim() || `tg_${user.username}`;
+      onUserUpdated({ ...user, telegram_chat_id: chatId });
+      setMsg(`Đã liên kết Telegram mô phỏng (${chatId}).`);
+      return;
+    }
+    try {
+      const res = await apiRequest<{ telegramChatId: string; message: string }>(
+        '/auth/me/telegram/link',
+        {
+          method: 'POST',
+          body: JSON.stringify({ chatId: telegramChatIdInput.trim() || undefined }),
+        },
+      );
+      onUserUpdated({ ...user, telegram_chat_id: res.telegramChatId });
+      setTelegramCode(null);
+      setMsg(res.message);
+      const logsRes = await apiRequest<{ logs: TelegramLogItem[] }>('/auth/me/telegram/logs');
+      setTelegramLogs(logsRes.logs);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không thể liên kết Telegram.');
+    }
+  };
+
+  const unlinkTelegram = async () => {
+    setMsg(null);
+    setErr(null);
+    if (isMockMode) {
+      onUserUpdated({ ...user, telegram_chat_id: null });
+      setMsg('Đã hủy liên kết Telegram (chế độ dữ liệu giả).');
+      return;
+    }
+    try {
+      await apiRequest('/auth/me/telegram/link', { method: 'DELETE' });
+      onUserUpdated({ ...user, telegram_chat_id: null });
+      setTelegramChatIdInput('');
+      setMsg('Đã hủy liên kết Telegram.');
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Không thể hủy liên kết Telegram.');
+    }
+  };
 
   const saveProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -255,6 +367,147 @@ export function ProfilePage({
             <KeyRound size={15} /> {changingPass ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}
           </button>
         </form>
+      </div>
+
+      {/* [T10.5] Điểm uy tín & Lịch sử cộng/trừ điểm */}
+      <div className="card">
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 10,
+            marginBottom: 12,
+          }}
+        >
+          <h3 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Award size={19} color="#d97706" /> Điểm uy tín công dân
+          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span
+              className="badge"
+              style={{
+                background: '#fef3c7',
+                color: '#b45309',
+                fontSize: '0.9rem',
+                padding: '6px 12px',
+              }}
+            >
+              {reputation?.score ?? user.reputation_score ?? 100} điểm
+            </span>
+            <span className="badge" style={{ background: '#dcfce7', color: '#15803d' }}>
+              {reputation?.tier ?? 'Bình thường'}
+            </span>
+          </div>
+        </div>
+        <div style={{ fontSize: '0.84rem', color: 'var(--text-muted)', marginBottom: 10 }}>
+          Điểm uy tín tăng khi phản ánh được xác minh chính xác và giảm khi gửi spam/nội dung sai sự thật.
+        </div>
+        {!reputation || reputation.logs.length === 0 ? (
+          <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)' }}>
+            Chưa có lịch sử biến động điểm uy tín.
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Thời gian</th>
+                  <th>Mã phản ánh</th>
+                  <th>Thay đổi</th>
+                  <th>Lý do</th>
+                </tr>
+              </thead>
+              <tbody>
+                {reputation.logs.map((l) => (
+                  <tr key={l.id}>
+                    <td>{new Date(l.created_at).toLocaleDateString('vi-VN')}</td>
+                    <td>{l.report_code ?? '—'}</td>
+                    <td
+                      style={{
+                        fontWeight: 700,
+                        color: l.delta >= 0 ? '#15803d' : '#dc2626',
+                      }}
+                    >
+                      {l.delta >= 0 ? `+${l.delta}` : l.delta}
+                    </td>
+                    <td>{l.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* [T10.3] Liên kết thông báo đẩy Telegram */}
+      <div className="card">
+        <h3 style={{ marginTop: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Send size={18} color="#0284c7" /> Thông báo đẩy qua Telegram
+        </h3>
+        <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginBottom: 12 }}>
+          Dùng chung sự kiện với chuông thông báo trong ứng dụng để đẩy cảnh báo đổi trạng thái phản ánh trực tiếp tới Telegram của bạn.
+        </div>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <input
+            className="input"
+            style={{ maxWidth: 260 }}
+            value={telegramChatIdInput}
+            onChange={(e) => setTelegramChatIdInput(e.target.value)}
+            placeholder="Chat ID Telegram (vd: 123456789)"
+          />
+          <button type="button" className="btn btn-primary btn-sm" onClick={linkTelegram}>
+            {user.telegram_chat_id ? 'Cập nhật liên kết' : 'Liên kết Telegram'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={generateTelegramCode}>
+            Lấy mã xác nhận Bot
+          </button>
+          {user.telegram_chat_id && (
+            <button type="button" className="btn btn-danger btn-sm" onClick={unlinkTelegram}>
+              Hủy liên kết
+            </button>
+          )}
+        </div>
+
+        {user.telegram_chat_id && (
+          <div style={{ marginTop: 10, fontSize: '0.84rem', color: '#15803d' }}>
+            Đang kết nối với Telegram Chat ID: <strong>{user.telegram_chat_id}</strong>
+          </div>
+        )}
+        {telegramCode && (
+          <div className="alert alert-success" style={{ marginTop: 10 }}>
+            Mã liên kết của bạn: <strong>{telegramCode}</strong> — Gửi lệnh <code>/link {telegramCode}</code> cho <strong>@CityEyeVNBot</strong>.
+          </div>
+        )}
+
+        {telegramLogs.length > 0 && (
+          <div style={{ marginTop: 12 }}>
+            <div style={{ fontWeight: 600, fontSize: '0.84rem', marginBottom: 6 }}>
+              Nhật ký thông báo đẩy gần đây
+            </div>
+            <div style={{ display: 'grid', gap: 6 }}>
+              {telegramLogs.slice(0, 5).map((log) => (
+                <div
+                  key={log.id}
+                  style={{
+                    padding: '8px 10px',
+                    background: 'var(--surface-alt)',
+                    borderRadius: 8,
+                    border: '1px solid var(--border)',
+                    fontSize: '0.82rem',
+                  }}
+                >
+                  <div style={{ whiteSpace: 'pre-wrap' }}>{log.message}</div>
+                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                    {new Date(log.created_at).toLocaleString('vi-VN')} · Chat ID: {log.chat_id} · {log.status}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -47,7 +47,21 @@ export function DashboardPage({
   );
   const [overdueOnly, setOverdueOnly] = useState(presetOverdue ?? false);
   const [aiFlaggedOnly, setAiFlaggedOnly] = useState(presetAiFlagged ?? false);
+  const [sortByPriority, setSortByPriority] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const urgencyWeight = (u: string) =>
+    u === 'CRITICAL' ? 4 : u === 'HIGH' ? 3 : u === 'MEDIUM' ? 2 : 1;
+
+  const displayedReports = sortByPriority
+    ? [...reports].sort((a, b) => {
+        if (a.isOverdue !== b.isOverdue) return a.isOverdue ? -1 : 1;
+        const diffU = urgencyWeight(b.urgency) - urgencyWeight(a.urgency);
+        if (diffU !== 0) return diffU;
+        if (b.meTooCount !== a.meTooCount) return b.meTooCount - a.meTooCount;
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+      })
+    : reports;
 
   useEffect(() => {
     setStatus(presetStatus ?? '');
@@ -345,6 +359,15 @@ export function DashboardPage({
             </label>
           )}
 
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.85rem' }}>
+            <input
+              type="checkbox"
+              checked={sortByPriority}
+              onChange={(e) => setSortByPriority(e.target.checked)}
+            />
+            Ưu tiên việc gấp
+          </label>
+
           <button type="button" className="btn btn-sm" onClick={resetFilters} title="Đặt lại bộ lọc">
             <RotateCcw size={14} /> Đặt lại
           </button>
@@ -359,14 +382,14 @@ export function DashboardPage({
 
       {loading ? (
         <div className="card">Đang tải danh sách phản ánh...</div>
-      ) : reports.length === 0 ? (
+      ) : displayedReports.length === 0 ? (
         <div className="card" style={{ textAlign: 'center', padding: 36, color: 'var(--text-muted)' }}>
           <Filter size={28} />
           <p>Không có phản ánh nào khớp với bộ lọc hiện tại.</p>
         </div>
       ) : (
         <div className="report-grid">
-          {reports.map((r) => (
+          {displayedReports.map((r) => (
             <ReportCard key={r.id} report={r} onClick={() => onSelectReport(r.id)} />
           ))}
         </div>
