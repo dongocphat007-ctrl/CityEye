@@ -114,9 +114,16 @@ export function ChatbotWidget({
               background: 'var(--surface-alt)',
             }}
           >
-            {['CE-2026-0001', 'Quy trình xử lý?', 'Báo ẩn danh?'].map((q) => (
-              <button key={q} className="btn btn-sm" onClick={() => send(q)}>
-                {q}
+            {[
+              { label: 'Tra cứu CE-2026-0001', value: 'CE-2026-0001' },
+              { label: 'Quy trình & SLA', value: 'Quy trình xử lý?' },
+              { label: 'Báo ẩn danh', value: 'Báo ẩn danh?' },
+              { label: 'Mở lại phản ánh', value: 'Mở lại phản ánh như thế nào?' },
+              { label: 'Kiểm tra GPS', value: 'Tại sao kiểm tra GPS?' },
+              { label: 'Gợi ý: Đèn đường hỏng', value: 'Đèn đường trước ngõ 12 bị tắt tối om' },
+            ].map((q) => (
+              <button key={q.label} className="btn btn-sm" onClick={() => send(q.value)}>
+                {q.label}
               </button>
             ))}
           </div>

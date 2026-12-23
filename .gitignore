@@ -4,4 +4,6 @@ backend/data/
 *.db
 *.db-shm
 *.db-wal
+*.tsbuildinfo
+.vscode/
 .DS_Store

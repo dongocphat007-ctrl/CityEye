@@ -1,14 +1,112 @@
-import { useState, type MouseEvent } from 'react';
+import { useMemo, useState, type MouseEvent } from 'react';
+import L from 'leaflet';
 import {
   Circle,
   CircleMarker,
   MapContainer,
+  Marker,
   Popup,
   TileLayer,
   useMapEvents,
 } from 'react-leaflet';
 import 'leaflet/dist/leaflet.css';
-import type { Report } from '../types';
+import type { Report, ReportStatus } from '../types';
+
+const STATUS_MARKER_COLOR: Record<ReportStatus, string> = {
+  MOI_GUI: '#2563eb',
+  DA_TIEP_NHAN: '#0284c7',
+  DANG_XU_LY: '#d97706',
+  HOAN_THANH: '#10b981',
+  DA_DONG: '#64748b',
+  MO_LAI: '#dc2626',
+};
+
+const STATUS_LABEL_SHORT: Record<ReportStatus, string> = {
+  MOI_GUI: 'Mới gửi',
+  DA_TIEP_NHAN: 'Đã tiếp nhận',
+  DANG_XU_LY: 'Đang xử lý',
+  HOAN_THANH: 'Hoàn thành',
+  DA_DONG: 'Đã đóng',
+  MO_LAI: 'Mở lại',
+};
+
+function getCategoryGlyph(code: string): string {
+  switch (code) {
+    case 'ELECTRIC_WATER':
+      return '⚡';
+    case 'SANITATION':
+      return '♻';
+    case 'TRAFFIC':
+      return '🚧';
+    case 'PUBLIC_ORDER':
+      return '🛡';
+    default:
+      return '📍';
+  }
+}
+
+function createReportDivIcon(report: Report): L.DivIcon {
+  const bg = STATUS_MARKER_COLOR[report.status] ?? report.categoryColor ?? '#0d9488';
+  const border = report.isOverdue ? '3px solid #dc2626' : '2px solid #ffffff';
+  const glyph = getCategoryGlyph(report.categoryCode);
+  return L.divIcon({
+    className: 'cityeye-marker-icon',
+    html: `<div style="width:30px;height:30px;border-radius:999px;background:${bg};border:${border};box-shadow:0 2px 6px rgba(15,23,42,0.35);display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff;line-height:1;">${glyph}</div>`,
+    iconSize: [30, 30],
+    iconAnchor: [15, 15],
+    popupAnchor: [0, -14],
+  });
+}
+
+function createClusterDivIcon(count: number, hasOverdue: boolean): L.DivIcon {
+  const bg = hasOverdue ? '#dc2626' : '#0f766e';
+  return L.divIcon({
+    className: 'cityeye-cluster-icon',
+    html: `<div style="width:36px;height:36px;border-radius:999px;background:${bg};border:3px solid #ffffff;box-shadow:0 3px 8px rgba(15,23,42,0.4);display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700;color:#fff;">${count}</div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+    popupAnchor: [0, -16],
+  });
+}
+
+interface ReportCluster {
+  id: string;
+  lat: number;
+  lng: number;
+  reports: Report[];
+}
+
+function clusterReports(reports: Report[], zoom: number, enabled: boolean): ReportCluster[] {
+  if (!enabled || zoom >= 17 || reports.length <= 1) {
+    return reports.map((r) => ({
+      id: `single-${r.id}`,
+      lat: r.latitude,
+      lng: r.longitude,
+      reports: [r],
+    }));
+  }
+  const threshold = zoom <= 13 ? 0.006 : zoom === 14 ? 0.0035 : zoom === 15 ? 0.0018 : 0.0009;
+  const clusters: ReportCluster[] = [];
+  for (const r of reports) {
+    const existing = clusters.find(
+      (c) => Math.hypot(c.lat - r.latitude, c.lng - r.longitude) <= threshold,
+    );
+    if (existing) {
+      const n = existing.reports.length;
+      existing.lat = (existing.lat * n + r.latitude) / (n + 1);
+      existing.lng = (existing.lng * n + r.longitude) / (n + 1);
+      existing.reports.push(r);
+    } else {
+      clusters.push({
+        id: `cluster-${r.id}`,
+        lat: r.latitude,
+        lng: r.longitude,
+        reports: [r],
+      });
+    }
+  }
+  return clusters;
+}
 
 const MIN_LAT = 10.772;
 const MAX_LAT = 10.783;
@@ -51,12 +149,14 @@ const QUARTERS = [
   { name: 'Khu phố 4', lat: 10.7808, lng: 106.6975, color: '#7c3aed' },
 ];
 
-function LeafletClickPicker({
+function LeafletMapEvents({
   pickerMode,
   onPickLocation,
+  onZoomChange,
 }: {
   pickerMode: boolean;
   onPickLocation?: (lat: number, lng: number) => void;
+  onZoomChange: (zoom: number) => void;
 }) {
   useMapEvents({
     click(e) {
@@ -66,6 +166,9 @@ function LeafletClickPicker({
           Number(e.latlng.lng.toFixed(6)),
         );
       }
+    },
+    zoomend(e) {
+      onZoomChange(e.target.getZoom());
     },
   });
   return null;
@@ -91,9 +194,16 @@ export function MapView({
   height?: number;
 }) {
   const [mapMode, setMapMode] = useState<'leaflet' | 'svg'>('leaflet');
+  const [zoom, setZoom] = useState(15);
+  const [enableCluster, setEnableCluster] = useState(true);
 
   const centerLat = pickedLat ?? 10.7775;
   const centerLng = pickedLng ?? 106.7015;
+
+  const clusters = useMemo(
+    () => clusterReports(reports, zoom, enableCluster),
+    [reports, zoom, enableCluster],
+  );
 
   const handleSvgClick = (e: MouseEvent<SVGSVGElement>) => {
     if (!pickerMode || !onPickLocation) return;
@@ -112,109 +222,208 @@ export function MapView({
       <div
         style={{
           display: 'flex',
-          justifyContent: 'flex-end',
-          gap: 6,
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 8,
           marginBottom: 8,
         }}
       >
-        <button
-          type="button"
-          className={`btn btn-sm ${mapMode === 'leaflet' ? 'btn-primary' : ''}`}
-          onClick={() => setMapMode('leaflet')}
-        >
-          Bản đồ Leaflet (OSM)
-        </button>
-        <button
-          type="button"
-          className={`btn btn-sm ${mapMode === 'svg' ? 'btn-primary' : ''}`}
-          onClick={() => setMapMode('svg')}
-        >
-          Sơ đồ khu phố (Offline)
-        </button>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+          {!pickerMode && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer', color: 'var(--text)' }}>
+              <input
+                type="checkbox"
+                checked={enableCluster}
+                onChange={(e) => setEnableCluster(e.target.checked)}
+              />
+              Gộp marker gần nhau
+            </label>
+          )}
+          <span>⚡ Điện/Nước · ♻ Vệ sinh · 🚧 Giao thông · 🛡 Trật tự</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn btn-sm ${mapMode === 'leaflet' ? 'btn-primary' : ''}`}
+            onClick={() => setMapMode('leaflet')}
+          >
+            Bản đồ Leaflet (OSM)
+          </button>
+          <button
+            type="button"
+            className={`btn btn-sm ${mapMode === 'svg' ? 'btn-primary' : ''}`}
+            onClick={() => setMapMode('svg')}
+          >
+            Sơ đồ khu phố (Offline)
+          </button>
+        </div>
       </div>
 
       {mapMode === 'leaflet' ? (
-        <div
-          style={{
-            height,
-            width: '100%',
-            borderRadius: 12,
-            overflow: 'hidden',
-            border: '1px solid #cbd5e1',
-          }}
-        >
-          <MapContainer
-            center={[centerLat, centerLng]}
-            zoom={15}
-            style={{ height: '100%', width: '100%' }}
+        <>
+          <div
+            style={{
+              height,
+              width: '100%',
+              borderRadius: 12,
+              overflow: 'hidden',
+              border: '1px solid #cbd5e1',
+            }}
           >
-            <TileLayer
-              attribution='&copy; OpenStreetMap contributors'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-            />
-            <LeafletClickPicker pickerMode={pickerMode} onPickLocation={onPickLocation} />
+            <MapContainer
+              center={[centerLat, centerLng]}
+              zoom={15}
+              style={{ height: '100%', width: '100%' }}
+            >
+              <TileLayer
+                attribution='&copy; OpenStreetMap contributors'
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+              <LeafletMapEvents
+                pickerMode={pickerMode}
+                onPickLocation={onPickLocation}
+                onZoomChange={setZoom}
+              />
 
-            {showHeatmap &&
-              reports.map((r) => (
-                <Circle
-                  key={`lheat-${r.id}`}
-                  center={[r.latitude, r.longitude]}
-                  radius={90 + r.meTooCount * 30}
+              {showHeatmap &&
+                reports.map((r) => (
+                  <Circle
+                    key={`lheat-${r.id}`}
+                    center={[r.latitude, r.longitude]}
+                    radius={90 + r.meTooCount * 30}
+                    pathOptions={{
+                      color: '#ef4444',
+                      fillColor: '#ef4444',
+                      fillOpacity: 0.28,
+                      weight: 1,
+                    }}
+                  />
+                ))}
+
+              {clusters.map((cluster) => {
+                if (cluster.reports.length === 1) {
+                  const r = cluster.reports[0];
+                  return (
+                    <Marker
+                      key={r.id}
+                      position={[r.latitude, r.longitude]}
+                      icon={createReportDivIcon(r)}
+                    >
+                      <Popup>
+                        <div style={{ minWidth: 195 }}>
+                          <strong>{r.code}</strong>: {r.title}
+                          <div style={{ fontSize: '0.8rem', margin: '4px 0', color: '#475569' }}>
+                            {getCategoryGlyph(r.categoryCode)} {r.categoryName} ·{' '}
+                            <strong>{STATUS_LABEL_SHORT[r.status] ?? r.status}</strong>
+                            {r.isOverdue ? ' · Quá hạn SLA' : ''}
+                          </div>
+                          {onSelectReport && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              onClick={() => onSelectReport(r)}
+                            >
+                              Xem chi tiết
+                            </button>
+                          )}
+                        </div>
+                      </Popup>
+                    </Marker>
+                  );
+                }
+
+                const hasOverdue = cluster.reports.some((r) => r.isOverdue);
+                return (
+                  <Marker
+                    key={cluster.id}
+                    position={[cluster.lat, cluster.lng]}
+                    icon={createClusterDivIcon(cluster.reports.length, hasOverdue)}
+                  >
+                    <Popup>
+                      <div style={{ minWidth: 220, maxHeight: 220, overflowY: 'auto' }}>
+                        <div style={{ fontWeight: 700, marginBottom: 6 }}>
+                          Cụm {cluster.reports.length} phản ánh gần nhau
+                        </div>
+                        <div style={{ display: 'grid', gap: 6 }}>
+                          {cluster.reports.map((r) => (
+                            <div
+                              key={r.id}
+                              style={{
+                                borderTop: '1px solid #e2e8f0',
+                                paddingTop: 6,
+                                fontSize: '0.8rem',
+                              }}
+                            >
+                              <div>
+                                {getCategoryGlyph(r.categoryCode)} <strong>{r.code}</strong>: {r.title}
+                              </div>
+                              <div style={{ color: '#64748b', marginBottom: 4 }}>
+                                {STATUS_LABEL_SHORT[r.status] ?? r.status}
+                              </div>
+                              {onSelectReport && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-primary"
+                                  onClick={() => onSelectReport(r)}
+                                >
+                                  Mở chi tiết
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </Popup>
+                  </Marker>
+                );
+              })}
+
+              {pickedLat != null && pickedLng != null && (
+                <CircleMarker
+                  center={[pickedLat, pickedLng]}
+                  radius={10}
                   pathOptions={{
-                    color: '#ef4444',
-                    fillColor: '#ef4444',
-                    fillOpacity: 0.28,
-                    weight: 1,
+                    color: '#ffffff',
+                    weight: 2.5,
+                    fillColor: '#dc2626',
+                    fillOpacity: 1,
                   }}
                 />
-              ))}
-
-            {reports.map((r) => (
-              <CircleMarker
-                key={r.id}
-                center={[r.latitude, r.longitude]}
-                radius={9}
-                pathOptions={{
-                  color: r.isOverdue ? '#dc2626' : '#ffffff',
-                  weight: r.isOverdue ? 3 : 2,
-                  fillColor: r.categoryColor || '#0d9488',
-                  fillOpacity: 0.95,
-                }}
-              >
-                <Popup>
-                  <div style={{ minWidth: 180 }}>
-                    <strong>{r.code}</strong>: {r.title}
-                    <div style={{ fontSize: '0.8rem', margin: '4px 0', color: '#475569' }}>
-                      {r.categoryName} · {r.status}
-                    </div>
-                    {onSelectReport && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        onClick={() => onSelectReport(r)}
-                      >
-                        Xem chi tiết
-                      </button>
-                    )}
-                  </div>
-                </Popup>
-              </CircleMarker>
-            ))}
-
-            {pickedLat != null && pickedLng != null && (
-              <CircleMarker
-                center={[pickedLat, pickedLng]}
-                radius={10}
-                pathOptions={{
-                  color: '#ffffff',
-                  weight: 2.5,
-                  fillColor: '#dc2626',
-                  fillOpacity: 1,
-                }}
-              />
-            )}
-          </MapContainer>
-        </div>
+              )}
+            </MapContainer>
+          </div>
+          {!pickerMode && (
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: 10,
+                marginTop: 8,
+                fontSize: '0.76rem',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {(Object.entries(STATUS_MARKER_COLOR) as [ReportStatus, string][]).map(
+                ([st, color]) => (
+                  <span key={st} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <span
+                      style={{
+                        width: 10,
+                        height: 10,
+                        borderRadius: 999,
+                        background: color,
+                        display: 'inline-block',
+                      }}
+                    />
+                    {STATUS_LABEL_SHORT[st]}
+                  </span>
+                ),
+              )}
+            </div>
+          )}
+        </>
       ) : (
         <svg
           viewBox="0 0 800 460"

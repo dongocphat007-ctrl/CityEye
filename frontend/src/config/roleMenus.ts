@@ -340,6 +340,14 @@ export const GUEST_MENU_GROUPS: RoleMenuGroup[] = [
         icon: MapIcon,
         mobilePrimary: true,
       },
+      {
+        id: 'guest-public-stats',
+        label: 'Thống kê công khai',
+        shortLabel: 'Thống kê',
+        path: '/public-stats',
+        icon: BarChart3,
+        mobilePrimary: true,
+      },
     ],
   },
 ];
