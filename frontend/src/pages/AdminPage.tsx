@@ -89,6 +89,7 @@ export function AdminPage({
     code: '',
     name: '',
     type: 'QUARTER' as 'WARD' | 'QUARTER' | 'GROUP',
+    parentId: '' as string,
   });
   const [newFaq, setNewFaq] = useState({ keywords: '', question: '', answer: '' });
 
@@ -268,6 +269,7 @@ export function AdminPage({
           if (c.id !== id) return c;
           return {
             ...c,
+            name: typeof payload.name === 'string' && payload.name.trim() ? payload.name.trim() : c.name,
             sla_days: typeof payload.slaDays === 'number' ? payload.slaDays : c.sla_days,
             is_sensitive:
               typeof payload.isSensitive === 'boolean' ? (payload.isSensitive ? 1 : 0) : c.is_sensitive,
@@ -292,6 +294,8 @@ export function AdminPage({
 
   const createArea = async (e: FormEvent) => {
     e.preventDefault();
+    const resolvedParentId =
+      newArea.type === 'WARD' ? null : newArea.parentId ? Number(newArea.parentId) : null;
     if (isMockMode) {
       setAreas((prev) => [
         ...prev,
@@ -300,18 +304,26 @@ export function AdminPage({
           code: newArea.code.trim().toUpperCase(),
           name: newArea.name.trim(),
           type: newArea.type,
-          parent_id: 1,
+          parent_id: resolvedParentId,
           center_lat: 10.777,
           center_lng: 106.701,
         },
       ]);
-      setNewArea({ code: '', name: '', type: 'QUARTER' });
+      setNewArea({ code: '', name: '', type: 'QUARTER', parentId: '' });
       flash('Đã thêm khu vực (chế độ dữ liệu giả).', false);
       return;
     }
     try {
-      await apiRequest('/admin/areas', { method: 'POST', body: JSON.stringify(newArea) });
-      setNewArea({ code: '', name: '', type: 'QUARTER' });
+      await apiRequest('/admin/areas', {
+        method: 'POST',
+        body: JSON.stringify({
+          code: newArea.code,
+          name: newArea.name,
+          type: newArea.type,
+          parentId: resolvedParentId,
+        }),
+      });
+      setNewArea({ code: '', name: '', type: 'QUARTER', parentId: '' });
       flash('Đã thêm khu vực.');
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Lỗi thêm khu vực');
@@ -858,7 +870,21 @@ export function AdminPage({
                 {categories.map((c) => (
                   <tr key={c.id}>
                     <td>{c.code}</td>
-                    <td>{c.name}</td>
+                    <td>
+                      <input
+                        key={`${c.id}-name-${c.name}`}
+                        className="input"
+                        style={{ minWidth: 180 }}
+                        defaultValue={c.name}
+                        aria-label={`Tên lĩnh vực ${c.code}`}
+                        onBlur={(e) => {
+                          const nextName = e.target.value.trim();
+                          if (nextName && nextName !== c.name) {
+                            updateCategory(c.id, { name: nextName });
+                          }
+                        }}
+                      />
+                    </td>
                     <td>
                       <input
                         key={`${c.id}-${c.sla_days}`}
@@ -905,11 +931,11 @@ export function AdminPage({
         <div style={{ display: 'grid', gap: 16 }}>
           <form className="card" onSubmit={createArea}>
             <h3 style={{ marginTop: 0 }}>Thêm khu vực</h3>
-            <div className="grid-3">
+            <div className="grid-4">
               <input
                 className="input"
                 required
-                placeholder="Mã (vd: KP5)"
+                placeholder="Mã (vd: TO3_KP1)"
                 value={newArea.code}
                 onChange={(e) => setNewArea({ ...newArea, code: e.target.value })}
               />
@@ -927,12 +953,40 @@ export function AdminPage({
                   setNewArea({
                     ...newArea,
                     type: e.target.value as 'WARD' | 'QUARTER' | 'GROUP',
+                    parentId: '',
                   })
                 }
               >
-                <option value="QUARTER">Khu phố</option>
-                <option value="GROUP">Tổ dân phố</option>
-                <option value="WARD">Phường</option>
+                <option value="WARD">Cấp 1: Phường</option>
+                <option value="QUARTER">Cấp 2: Khu phố</option>
+                <option value="GROUP">Cấp 3: Tổ dân phố</option>
+              </select>
+              <select
+                className="select"
+                disabled={newArea.type === 'WARD'}
+                value={newArea.parentId}
+                onChange={(e) => setNewArea({ ...newArea, parentId: e.target.value })}
+              >
+                <option value="">
+                  {newArea.type === 'WARD'
+                    ? 'Cấp cao nhất (Phường)'
+                    : newArea.type === 'QUARTER'
+                      ? '-- Chọn Phường trực thuộc --'
+                      : '-- Chọn Khu phố trực thuộc --'}
+                </option>
+                {areas
+                  .filter((p) =>
+                    newArea.type === 'QUARTER'
+                      ? p.type === 'WARD'
+                      : newArea.type === 'GROUP'
+                        ? p.type === 'QUARTER'
+                        : false,
+                  )
+                  .map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.code})
+                    </option>
+                  ))}
               </select>
             </div>
             <button className="btn btn-primary btn-sm" style={{ marginTop: 10 }} type="submit">
@@ -945,8 +999,9 @@ export function AdminPage({
               <thead>
                 <tr>
                   <th>Mã</th>
-                  <th>Tên</th>
+                  <th>Tên khu vực (3 cấp)</th>
                   <th>Cấp</th>
+                  <th>Trực thuộc</th>
                   <th>Tọa độ trung tâm</th>
                   <th>Tổ trưởng phụ trách</th>
                 </tr>
@@ -956,17 +1011,25 @@ export function AdminPage({
                   const leaders = users.filter((u) => u.role === 'LEADER');
                   const assignedLeaders = leaders.filter((u) => u.area_id === a.id);
                   const currentLeaderId = assignedLeaders[0]?.id ?? '';
+                  const parentArea = a.parent_id ? areas.find((p) => p.id === a.parent_id) : null;
+                  const indent = a.type === 'WARD' ? 0 : a.type === 'QUARTER' ? 14 : 28;
                   return (
                     <tr key={a.id}>
                       <td>{a.code}</td>
-                      <td>{a.name}</td>
+                      <td>
+                        <span style={{ paddingLeft: indent, fontWeight: a.type === 'WARD' ? 700 : 500 }}>
+                          {a.type === 'GROUP' ? '↳ ' : a.type === 'QUARTER' ? '├ ' : ''}
+                          {a.name}
+                        </span>
+                      </td>
                       <td>
                         {a.type === 'WARD'
-                          ? 'Phường'
+                          ? 'Cấp 1 · Phường'
                           : a.type === 'QUARTER'
-                            ? 'Khu phố'
-                            : 'Tổ dân phố'}
+                            ? 'Cấp 2 · Khu phố'
+                            : 'Cấp 3 · Tổ dân phố'}
                       </td>
+                      <td>{parentArea ? parentArea.name : '—'}</td>
                       <td>
                         {a.center_lat}, {a.center_lng}
                       </td>

@@ -222,9 +222,33 @@ export function createDatabase(dbPath?: string): DatabaseSyncType {
   safeAlter('ALTER TABLE users ADD COLUMN telegram_link_code TEXT;');
 
   seedDatabase(db);
+  seedGroupAreasIfMissing(db);
   seedReputationLogsIfEmpty(db);
   seedHistoricalTrendReportsIfMissing(db);
   return db;
+}
+
+// [T2.4] Ensure 3-level hierarchy (WARD -> QUARTER -> GROUP) exists in areas
+function seedGroupAreasIfMissing(db: DatabaseSyncType): void {
+  const existingGroup = db
+    .prepare(`SELECT id FROM areas WHERE type = 'GROUP' LIMIT 1`)
+    .get() as { id: number } | undefined;
+  if (existingGroup) return;
+
+  const kp1 = db.prepare(`SELECT id FROM areas WHERE code = 'KP1'`).get() as { id: number } | undefined;
+  const kp2 = db.prepare(`SELECT id FROM areas WHERE code = 'KP2'`).get() as { id: number } | undefined;
+  if (!kp1) return;
+
+  const now = new Date().toISOString();
+  const insertArea = db.prepare(
+    `INSERT OR IGNORE INTO areas (code, name, type, parent_id, center_lat, center_lng, created_at)
+     VALUES (?, ?, 'GROUP', ?, ?, ?, ?)`,
+  );
+  insertArea.run('TO1_KP1', 'Tổ 1 - Khu phố 1', kp1.id, 10.7798, 106.7019, now);
+  insertArea.run('TO2_KP1', 'Tổ 2 - Khu phố 1', kp1.id, 10.7791, 106.7026, now);
+  if (kp2) {
+    insertArea.run('TO1_KP2', 'Tổ 1 - Khu phố 2', kp2.id, 10.7755, 106.7041, now);
+  }
 }
 
 // [T9.3] Seed multi-month historical reports across all 4 seasons & peak hours for trend charts
@@ -533,7 +557,7 @@ export function seedDatabase(db: DatabaseSyncType): void {
   insertCfg.run('auto_close_days', '7', 'Số ngày tự đóng khi người dân không phản hồi ở Hoàn thành', now);
   insertCfg.run('max_reopen_count', '2', 'Số lần tối đa người dân được phép mở lại phản ánh', now);
   insertCfg.run('daily_report_limit', '5', 'Số phản ánh tối đa mỗi tài khoản được gửi trong 1 ngày', now);
-  insertCfg.run('gps_max_distance_meters', '200', 'Khoảng cách GPS tối đa cho phép giữa ảnh trước và sau (mét)', now);
+  insertCfg.run('gps_max_distance_meters', '100', 'Khoảng cách GPS tối đa cho phép giữa ảnh trước và sau (mét)', now);
   insertCfg.run('duplicate_radius_meters', '150', 'Bán kính tìm kiếm gợi ý phản ánh trùng (mét)', now);
   insertCfg.run('require_new_account_approval', '0', 'Bật (1) để tài khoản đăng ký mới cần Admin duyệt', now);
 

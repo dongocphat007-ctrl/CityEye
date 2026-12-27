@@ -60,8 +60,11 @@ export function notifyUnauthorized(reason?: string): void {
   window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT, { detail: { reason } }));
 }
 
+const VITE_ENV = (import.meta as ImportMeta & { env?: { VITE_API_BASE_URL?: string } }).env;
+const API_BASE_URL = (VITE_ENV?.VITE_API_BASE_URL?.trim() || '/api').replace(/\/+$/, '');
+
 export const apiClient = axios.create({
-  baseURL: '/api',
+  baseURL: API_BASE_URL,
   headers: {
     'Content-Type': 'application/json',
   },

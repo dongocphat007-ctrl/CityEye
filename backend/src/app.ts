@@ -10,6 +10,7 @@ import { createNotificationsRouter } from './routes/notifications.js';
 import { createAnalyticsRouter } from './routes/analytics.js';
 import { createAdminRouter } from './routes/admin.js';
 import { createChatbotRouter } from './routes/chatbot.js';
+import { createTelegramRouter } from './routes/telegram.js';
 
 export function createApp(db: DatabaseSync) {
   const app = express();
@@ -28,6 +29,7 @@ export function createApp(db: DatabaseSync) {
   app.use('/api/analytics', createAnalyticsRouter(db));
   app.use('/api/admin', createAdminRouter(db));
   app.use('/api/chatbot', createChatbotRouter(db));
+  app.use('/api/telegram', createTelegramRouter(db));
 
   // Serve built frontend in production if present
   const frontendDist = path.resolve(process.cwd(), '..', 'frontend', 'dist');
