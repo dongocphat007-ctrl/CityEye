@@ -911,7 +911,7 @@ export function createReportsRouter(db: DatabaseSync): Router {
           afterLatitude,
           afterLongitude,
         );
-        const maxDist = getConfigNumber(db, 'gps_max_distance_meters', 200);
+        const maxDist = getConfigNumber(db, 'gps_max_distance_meters', 100);
         if (distance > maxDist) {
           res.status(400).json({
             error: `Vị trí ảnh sau xử lý cách hiện trường ban đầu ${distance}m, vượt quá giới hạn cho phép (${maxDist}m). Vui lòng chụp lại đúng hiện trường.`,

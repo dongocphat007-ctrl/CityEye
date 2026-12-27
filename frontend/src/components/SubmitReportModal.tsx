@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { AlertTriangle, Camera, Crosshair, Sparkles, ThumbsUp, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, Copy, Crosshair, ShieldCheck, Sparkles, ThumbsUp, X } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { mockHaversineMeters } from '../config/mockRoles';
 import type { Area, Category, Report, User } from '../types';
@@ -58,6 +58,8 @@ export function SubmitReportModal({
   const [nearby, setNearby] = useState<(Report & { distanceMeters: number })[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createdReport, setCreatedReport] = useState<{ code: string; title: string } | null>(null);
+  const [copiedCode, setCopiedCode] = useState(false);
 
   const selectedCat = categories.find((c) => c.id === categoryId);
 
@@ -261,12 +263,12 @@ export function SubmitReportModal({
       };
       onMockCreated?.(newReport);
       onSubmitted();
-      onClose();
+      setCreatedReport({ code: newReport.code, title: newReport.title });
       return;
     }
     setLoading(true);
     try {
-      await apiRequest('/reports', {
+      const res = await apiRequest<{ report: { code: string; title: string } }>('/reports', {
         method: 'POST',
         body: JSON.stringify({
           title,
@@ -281,7 +283,10 @@ export function SubmitReportModal({
         }),
       });
       onSubmitted();
-      onClose();
+      setCreatedReport({
+        code: res.report?.code ?? 'CE-2026',
+        title: res.report?.title ?? title,
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Không thể gửi phản ánh');
     } finally {
@@ -312,6 +317,53 @@ export function SubmitReportModal({
           </div>
         )}
 
+        {createdReport ? (
+          <div style={{ textAlign: 'center', padding: '18px 8px', display: 'grid', gap: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'center', color: '#16a34a' }}>
+              <CheckCircle2 size={46} />
+            </div>
+            <h3 style={{ margin: 0, color: '#15803d' }}>Gửi phản ánh thành công!</h3>
+            <p style={{ margin: 0, color: 'var(--text-muted)', fontSize: '0.92rem' }}>
+              Phản ánh <strong>{createdReport.title}</strong> đã được ghi nhận và chuyển đến Tổ trưởng khu phố.
+            </p>
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 10,
+                margin: '0 auto',
+                padding: '10px 16px',
+                borderRadius: 10,
+                background: '#f0fdf4',
+                border: '1px solid #86efac',
+              }}
+            >
+              <span style={{ fontSize: '0.86rem', color: '#166534' }}>Mã phản ánh:</span>
+              <strong style={{ fontSize: '1.15rem', letterSpacing: '0.03em', color: '#14532d' }}>
+                {createdReport.code}
+              </strong>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => {
+                  navigator.clipboard?.writeText(createdReport.code).catch(() => {});
+                  setCopiedCode(true);
+                }}
+              >
+                <Copy size={13} /> {copiedCode ? 'Đã sao chép' : 'Sao chép'}
+              </button>
+            </div>
+            <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--text-muted)' }}>
+              Bạn có thể dùng mã này để theo dõi trên trang chủ hoặc tra cứu nhanh qua Telegram Bot (`/tracuu {createdReport.code}`).
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 10, marginTop: 6 }}>
+              <button type="button" className="btn btn-primary" onClick={onClose}>
+                Đóng & Xem danh sách
+              </button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={handleSubmit}>
           <div className="grid-2">
             <div>
@@ -481,6 +533,28 @@ export function SubmitReportModal({
                 </div>
               )}
 
+              {selectedCat?.is_sensitive === 1 && (
+                <div
+                  className="alert alert-info"
+                  style={{
+                    marginBottom: 10,
+                    background: '#fef2f2',
+                    borderColor: '#fecaca',
+                    color: '#991b1b',
+                    alignItems: 'flex-start',
+                  }}
+                >
+                  <ShieldCheck size={18} style={{ flexShrink: 0, marginTop: 2 }} />
+                  <div style={{ fontSize: '0.83rem', lineHeight: 1.45 }}>
+                    <strong>Bảo vệ quyền riêng tư cho lĩnh vực nhạy cảm ({selectedCat.name}):</strong>
+                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                      <li>Phản ánh tự động ẩn khỏi bản đồ công khai và trang thống kê công khai.</li>
+                      <li>Khi bật chế độ ẩn danh, tên và SĐT của bạn bị ẩn với Tổ trưởng, Cán bộ và Giám sát viên; chỉ Super Admin mới có quyền tra cứu khi cần xác minh theo quy định.</li>
+                    </ul>
+                  </div>
+                </div>
+              )}
+
               <label
                 style={{
                   display: 'flex',
@@ -596,6 +670,7 @@ export function SubmitReportModal({
             </button>
           </div>
         </form>
+        )}
       </div>
     </div>
   );

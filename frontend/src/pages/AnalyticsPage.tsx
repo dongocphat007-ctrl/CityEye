@@ -10,7 +10,6 @@ import {
   Star,
 } from 'lucide-react';
 import { apiClient, apiRequest } from '../api/client';
-import { MOCK_ANALYTICS_SUMMARY } from '../config/mockRoles';
 import type {
   AiWeeklySummary,
   AnalyticsSummary,
@@ -30,7 +29,6 @@ function getSeasonFromMonth(monthIndexZeroBased: number): string {
 }
 
 function buildMockAnalytics(reports: Report[]): AnalyticsSummary {
-  if (reports.length === 0) return MOCK_ANALYTICS_SUMMARY;
   const byStatus: Record<ReportStatus, number> = {
     MOI_GUI: 0,
     DA_TIEP_NHAN: 0,
@@ -658,6 +656,11 @@ export function AnalyticsPage({
       <div className="grid-2">
         <div className="card">
           <h3 style={{ marginTop: 0 }}>Phân bố theo Lĩnh vực</h3>
+          {data.byCategory.length === 0 ? (
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.86rem' }}>
+              Không có dữ liệu lĩnh vực khớp bộ lọc hiện tại.
+            </div>
+          ) : (
           <div style={{ display: 'grid', gap: 10 }}>
             {data.byCategory.map((c) => (
               <div key={c.name}>
@@ -685,6 +688,7 @@ export function AnalyticsPage({
               </div>
             ))}
           </div>
+          )}
         </div>
 
         <div className="card">
@@ -700,14 +704,22 @@ export function AnalyticsPage({
                 </tr>
               </thead>
               <tbody>
-                {data.byArea.map((a) => (
+                {data.byArea.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                      Không có phản ánh nào theo bộ lọc hiện tại.
+                    </td>
+                  </tr>
+                ) : (
+                data.byArea.map((a) => (
                   <tr key={a.name}>
                     <td>{a.name}</td>
                     <td>{a.count}</td>
                     <td>{a.completed}</td>
                     <td>{a.count > 0 ? Math.round((a.completed / a.count) * 100) : 0}%</td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>
@@ -729,7 +741,14 @@ export function AnalyticsPage({
                 </tr>
               </thead>
               <tbody>
-                {data.officerStats.map((o) => (
+                {data.officerStats.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: 'center', color: 'var(--text-muted)' }}>
+                      Chưa có dữ liệu hiệu suất cán bộ cho bộ lọc hiện tại.
+                    </td>
+                  </tr>
+                ) : (
+                data.officerStats.map((o) => (
                   <tr key={o.officerName}>
                     <td>{o.officerName}</td>
                     <td>{o.handled}</td>
@@ -758,7 +777,8 @@ export function AnalyticsPage({
                       )}
                     </td>
                   </tr>
-                ))}
+                ))
+                )}
               </tbody>
             </table>
           </div>

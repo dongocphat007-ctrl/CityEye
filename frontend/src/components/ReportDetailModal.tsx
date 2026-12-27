@@ -16,6 +16,7 @@ import { getMockHistoriesForReport, MOCK_OFFICERS } from '../config/mockRoles';
 import type { Category, OfficerItem, Report, ReportHistory, User } from '../types';
 import { StatusBadge, UrgencyBadge } from './StatusBadge';
 import { Timeline } from './Timeline';
+import { MapView } from './MapView';
 
 const DEMO_AFTER_PHOTO = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"><rect width="320" height="200" fill="#334155"/><rect y="110" width="320" height="90" fill="#475569"/><circle cx="160" cy="145" r="34" fill="#16a34a" opacity="0.85"/><text x="16" y="34" fill="#bbf7d0" font-family="sans-serif" font-size="14" font-weight="bold">Ảnh nghiệm thu sau xử lý</text></svg>`,
@@ -56,6 +57,7 @@ export function ReportDetailModal({
   const [selectedCatId, setSelectedCatId] = useState<number>(0);
   const [mergeTargetId, setMergeTargetId] = useState<number>(0);
   const [isSpamReject, setIsSpamReject] = useState(false);
+  const [nearbyDuplicates, setNearbyDuplicates] = useState<(Report & { distanceMeters: number })[]>([]);
 
   // Officer completion states
   const [afterImages, setAfterImages] = useState<string[]>([]);
@@ -120,6 +122,43 @@ export function ReportDetailModal({
   useEffect(() => {
     loadDetail();
   }, [reportId, isMockMode, allReports, mockHistoriesMap]);
+
+  // [T11.4] Load nearby duplicate suggestions for Leader/Admin to enable quick-merge
+  useEffect(() => {
+    if (!report || !user || !['LEADER', 'ADMIN', 'SUPERVISOR'].includes(user.role) || report.status !== 'MOI_GUI') {
+      setNearbyDuplicates([]);
+      return;
+    }
+    if (isMockMode) {
+      setNearbyDuplicates(
+        allReports
+          .filter(
+            (r) =>
+              r.id !== report.id &&
+              r.categoryId === report.categoryId &&
+              ['MOI_GUI', 'DA_TIEP_NHAN', 'DANG_XU_LY'].includes(r.status),
+          )
+          .slice(0, 3)
+          .map((r) => ({ ...r, distanceMeters: 45 })),
+      );
+      return;
+    }
+    let active = true;
+    apiRequest<{ duplicates: (Report & { distanceMeters: number })[] }>(
+      `/reports/nearby-duplicates?lat=${report.latitude}&lng=${report.longitude}&categoryId=${report.categoryId}`,
+    )
+      .then((res) => {
+        if (active) {
+          setNearbyDuplicates(res.duplicates.filter((d) => d.id !== report.id));
+        }
+      })
+      .catch(() => {
+        if (active) setNearbyDuplicates([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [report?.id, report?.status, user?.role, isMockMode]);
 
   const runAction = async (endpoint: string, body: Record<string, unknown>) => {
     setError(null);
@@ -316,6 +355,9 @@ export function ReportDetailModal({
             <div style={{ fontSize: '0.86rem', color: 'var(--text-muted)', display: 'grid', gap: 4 }}>
               <div>
                 <MapPin size={14} /> {report.address} ({report.latitude}, {report.longitude})
+              </div>
+              <div style={{ marginTop: 6, marginBottom: 6 }}>
+                <MapView reports={[report]} height={165} />
               </div>
               {report.slaDeadlineAt && (
                 <div>
@@ -613,6 +655,47 @@ export function ReportDetailModal({
                         gap: 8,
                       }}
                     >
+                      {nearbyDuplicates.length > 0 && (
+                        <div className="alert alert-warning" style={{ flexDirection: 'column', gap: 6 }}>
+                          <strong>[Gợi ý AI/GPS] Phát hiện {nearbyDuplicates.length} phản ánh tương tự lân cận:</strong>
+                          {nearbyDuplicates.slice(0, 3).map((dup) => (
+                            <div
+                              key={dup.id}
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                width: '100%',
+                                gap: 8,
+                                background: '#fff',
+                                padding: '6px 8px',
+                                borderRadius: 6,
+                              }}
+                            >
+                              <span style={{ fontSize: '0.8rem' }}>
+                                <b>{dup.code}</b>: {dup.title} ({dup.distanceMeters}m)
+                              </span>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                disabled={submitting}
+                                onClick={() =>
+                                  runAction(`/reports/${report.id}/leader-action`, {
+                                    action: 'MERGE',
+                                    mergedIntoId: dup.id,
+                                    reason:
+                                      reason.trim() ||
+                                      `Gộp nhanh từ gợi ý trùng với ${dup.code} (cách ${dup.distanceMeters}m)`,
+                                  })
+                                }
+                              >
+                                Gộp nhanh vào {dup.code}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       <input
                         className="input"
                         value={reason}
@@ -672,6 +755,32 @@ export function ReportDetailModal({
                           </>
                         )}
                       </div>
+
+                      {mergeTargetId > 0 && (() => {
+                        const target = mergeCandidates.find((c) => c.id === mergeTargetId);
+                        if (!target) return null;
+                        return (
+                          <div
+                            style={{
+                              padding: '10px 12px',
+                              borderRadius: 8,
+                              background: '#f0f9ff',
+                              border: '1px solid #bae6fd',
+                              fontSize: '0.82rem',
+                            }}
+                          >
+                            <div style={{ fontWeight: 700, color: '#0369a1', marginBottom: 4 }}>
+                              Xem trước phản ánh gốc sẽ nhận gộp: {target.code}
+                            </div>
+                            <div>
+                              <strong>{target.title}</strong> · {target.areaName} · Người gửi: {target.reporterName}
+                            </div>
+                            <div style={{ color: 'var(--text-muted)', marginTop: 3 }}>
+                              Lịch sử của {report.code} vẫn được giữ nguyên (trạng thái chuyển sang Đã đóng — Gộp trùng) và cộng thêm xác nhận cho {target.code}.
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
@@ -743,7 +852,7 @@ export function ReportDetailModal({
 
                       <div style={{ borderTop: '1px solid var(--border)', paddingTop: 10 }}>
                         <div className="form-label" style={{ marginBottom: 6 }}>
-                          Đính kèm ảnh sau xử lý & Tọa độ GPS nghiệm thu (bán kính cho phép 200m)
+                          Đính kèm ảnh sau xử lý & Tọa độ GPS nghiệm thu (bán kính cho phép 100m)
                         </div>
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
                           <label className="btn btn-sm" style={{ cursor: 'pointer' }}>
